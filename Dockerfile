@@ -30,6 +30,12 @@ COPY package.json ./
 # Copy generated Prisma client from builder (app uses it at runtime via driver adapter)
 COPY --from=builder /build/src/db/generated ./src/db/generated
 
+# Schema, migrations and config for `prisma migrate deploy`, which Railway runs
+# in this image as the pre-deploy command (railway.json). The prisma CLI is a
+# regular dependency for that reason, so `npm prune --omit=dev` keeps it.
+COPY --from=builder /build/prisma.config.ts ./
+COPY --from=builder /build/prisma ./prisma
+
 # Copy compiled app
 COPY --from=builder /build/dist ./dist
 

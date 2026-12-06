@@ -10,7 +10,7 @@ export class RequestCompressionResponseDto {
 
     @ApiProperty({
         description: "Presigned S3 PUT URL to upload the source video to.",
-        example: "https://bucket.s3.sa-east-1.amazonaws.com/uploads/...",
+        example: "https://<account-id>.r2.cloudflarestorage.com/<bucket>/uploads/...",
     })
     uploadUrl: string
 
