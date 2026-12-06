@@ -8,7 +8,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![NestJS](https://img.shields.io/badge/NestJS-11-E0234E?logo=nestjs&logoColor=white)](https://nestjs.com/)
 
-O sistema é dividido em dois repositórios que se comunicam apenas por contratos (fila, banco e pub/sub):
+O sistema é dividido em dois repositórios que se comunicam apenas por contratos (fila + eventos da fila, e banco):
 
 | Repo | O que faz |
 |------|-------|
@@ -34,20 +34,26 @@ sequenceDiagram
     A->>Q: enqueue { compressionId }
     A-->>U: status QUEUED
     U->>A: GET /compressor/:id/stream (SSE)
+    A-->>U: evento SSE → estado atual (snapshot)
     Q->>W: job
+    W->>W: claim da row → PROCESSING
     W->>M: download da fonte
     W->>W: ffmpeg (preset HIGH/MID/LOW)
+    W-->>Q: job.updateProgress(n)
+    Q-->>A: evento progress (QueueEvents)
+    A-->>U: evento SSE → PROCESSING, progress n
     W->>M: upload do resultado
-    W-->>A: PUBLISH compression:{id} (Redis pub/sub)
-    A-->>U: evento SSE → COMPLETED
+    W->>W: row → COMPLETED
+    Q-->>A: evento completed (QueueEvents)
+    A-->>U: evento SSE → COMPLETED (fecha o stream)
 ```
 
 **Decisões de arquitetura:**
 
 - **Upload direto pro storage** Via presigned URL, evitando que o vídeo trafegue pela API. A API só emite a URL e valida depois (`HEAD`).
-- **Status em tempo real sem polling** usando SSE. O worker publica num canal Redis (`compression:{id}`); a API mantém um stream SSE aberto e repassa cada transição.
+- **Status e progresso em tempo real sem polling** usando SSE alimentado pelos eventos da própria fila (`QueueEvents` do BullMQ). O progresso (`job.updateProgress`) vai direto pro cliente sem tocar no banco; `completed`/`failed` fazem uma leitura do banco pra confirmar o resultado final. Ao abrir o stream, o cliente recebe na hora o estado atual (status do banco + último progresso salvo no job).
 - **Idempotência na fila** — `jobId = compressionId` deduplica enqueue; o worker "pega" o job com `UPDATE ... WHERE status IN ('QUEUED','PROCESSING')`, então entregas duplicadas são no-op.
-- **Dois Redis** — BullMQ consome muitos comandos, então roda num Redis em um container na VPS; o pub/sub de status usa Upstash, já que consome bem menos.
+- **Um Redis só** — o Redis em container na VPS atende a fila e os eventos dela. O banco guarda só as transições de status (histórico); o progresso é efêmero e fica no job.
 - **Ciclo de vida:** `PENDING_UPLOAD → QUEUED → PROCESSING → COMPLETED | FAILED`.
 
 ## Tecnologias
@@ -59,10 +65,11 @@ sequenceDiagram
 | Autenticação | [better-auth](https://www.better-auth.com/) (sessões anônimas, adapter Prisma) |
 | Fila | [BullMQ](https://docs.bullmq.io/) (producer) + Redis |
 | Object storage | [MinIO](https://min.io/) — S3-compatible, AWS SDK v3 + presigned URLs |
-| Tempo real | Server-Sent Events (RxJS `Observable`) + Redis pub/sub |
+| Tempo real | Server-Sent Events (RxJS `Observable`) + BullMQ `QueueEvents` |
 | Docs de API | Swagger (OpenAPI) + [Scalar](https://scalar.com/) em `/reference` |
 | Observabilidade | [Sentry](https://sentry.io/) |
 | Testes | [Vitest](https://vitest.dev/) (unit, rodando no CI em ARM) |
+| Lint / format | [Biome](https://biomejs.dev/) |
 | Deploy | Docker multi-stage → [ghcr.io](https://ghcr.io) → VPS ARM via GitHub Actions |
 
 ## Endpoints
@@ -74,7 +81,7 @@ Documentação completa em **`/reference`** (Scalar) com o schema do better-auth
 | `POST` | `/compressor` | Cria a compressão e retorna a presigned URL de upload |
 | `POST` | `/compressor/confirm-upload` | Valida o upload no storage e enfileira o job |
 | `GET` | `/compressor` | Lista as compressões do usuário autenticado |
-| `GET` | `/compressor/:id/stream` | **SSE** Emite o estado a cada transição, fecha em `COMPLETED`/`FAILED` |
+| `GET` | `/compressor/:id/stream` | **SSE** Emite `{ status, progress, compression }`: estado atual ao abrir, cada mudança de status/progresso, e fecha em `COMPLETED`/`FAILED` |
 | `*` | `/api/auth/*` | Rotas do better-auth (sessão anônima, etc.) |
 
 ## Modelo de dados
@@ -113,6 +120,14 @@ Testes:
 ```bash
 npm run test        # vitest run
 npm run test:cov    # tests + coverage
+```
+
+Lint e formatação (Biome, config em `biome.jsonc`):
+
+```bash
+npm run lint        # biome lint
+npm run format      # biome format --write
+npm run check       # formatação + correções seguras de lint
 ```
 
 ## Deploy
