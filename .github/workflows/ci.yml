@@ -21,6 +21,10 @@ jobs:
             - name: Install dependencies
               run: npm ci
 
+            # Lint + format + import order, read-only (fails instead of fixing)
+            - name: Biome
+              run: npx biome ci .
+
             # Needed to test .env on runtime and avoid build errors caused by missing variables
             - name: Inject environment variables from Secrets
               run: |

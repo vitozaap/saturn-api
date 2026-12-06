@@ -1,0 +1,46 @@
+{
+    "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
+    "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+    "files": {
+        // .gitignore already covers dist/coverage/node_modules. The generated
+        // Prisma client lives in src/ and is never hand-edited.
+        "includes": ["**", "!src/db/generated"]
+    },
+    "formatter": {
+        "enabled": true,
+        "indentStyle": "space",
+        "indentWidth": 4,
+        "lineEnding": "lf",
+        "lineWidth": 120
+    },
+    "javascript": {
+        "parser": {
+            // NestJS uses parameter decorators everywhere (@Body(), @Param(),
+            // @InjectQueue(), @Session()...). Without this Biome can't parse them.
+            "unsafeParameterDecoratorsEnabled": true
+        },
+        "formatter": {
+            "quoteStyle": "double",
+            "semicolons": "asNeeded",
+            "trailingCommas": "all",
+            "arrowParentheses": "always"
+        }
+    },
+    "linter": {
+        "enabled": true,
+        "rules": {
+            "preset": "recommended",
+            "style": {
+                // Breaks NestJS: with emitDecoratorMetadata, classes used only as
+                // types in constructors (injected services) and in @Body()/@Query()
+                // (DTOs for ValidationPipe) are needed at RUNTIME. `import type`
+                // erases them -> DI can't resolve and validation silently stops.
+                "useImportType": "off"
+            }
+        }
+    },
+    "assist": {
+        "enabled": true,
+        "actions": { "source": { "organizeImports": "off" } }
+    }
+}
