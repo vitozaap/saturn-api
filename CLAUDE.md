@@ -6,7 +6,7 @@ Guidance for working in this repository (the **API** of the Squish video compres
 
 The **NestJS control-plane API** of Squish: authenticates users, issues presigned upload/download URLs, tracks the lifecycle of each compression in Postgres, enqueues jobs to BullMQ, and streams status over SSE.
 
-Everything runs on a single ARM VPS (Oracle Cloud) via Docker Compose: this API, MinIO (object storage), the queue Redis, and the worker. The ffmpeg work runs in a **separate repo** ([`saturn-compression-worker`](https://github.com/vitozaap/saturn-compression-worker)); the two communicate only through shared contracts (queue, database, pub/sub) — never by importing each other's code.
+Everything runs on a single ARM VPS (Oracle Cloud) via Docker Compose: this API, MinIO (object storage), the queue Redis, and the worker. The ffmpeg work runs in a **separate repo** ([`saturn-compression-worker`](https://github.com/vitozaap/saturn-compression-worker)); the two communicate only through shared contracts (queue + its events, database) — never by importing each other's code.
 
 ## Tech stack
 
@@ -15,15 +15,29 @@ Everything runs on a single ARM VPS (Oracle Cloud) via Docker Compose: this API,
 - **Auth:** better-auth (`@thallesp/nestjs-better-auth`, Prisma adapter, anonymous sessions)
 - **Object storage:** MinIO (S3-compatible, self-hosted) — AWS SDK v3 + presigned URLs
 - **Queue:** BullMQ producer (`@nestjs/bullmq`) on the VPS Redis
-- **Realtime:** SSE (RxJS `Observable`) fed by Redis pub/sub (Upstash)
+- **Realtime:** SSE (RxJS `Observable`) fed by BullMQ `QueueEvents`
 - **Scheduling:** `@nestjs/schedule` crons (cleanup)
 - **Validation:** zod (env), class-validator (DTOs)
-- **Observability:** Sentry. **Docs:** Swagger + Scalar at `/reference`. **Tests:** Vitest.
+- **Observability:** Sentry. **Docs:** Swagger + Scalar at `/reference`. **Tests:** Vitest. **Lint/format:** Biome.
 
-## Two Redis instances
+## Redis
 
-- **`REDIS_QUEUE_URL`** — self-hosted Redis on the VPS (`compose.queue.yml`), for BullMQ. Chatty, so it must be free/local. The worker repo calls this same instance `WORKER_QUEUE_URL` — align names when touching env.
-- **`REDIS_URL`** — Upstash, pub/sub only. The worker publishes to `compression:{id}`; `redis.subscriber.service.ts` subscribes and wakes the SSE stream. The payload is ignored — every wake re-reads the row from Postgres.
+A single self-hosted Redis on the VPS (`compose.queue.yml`), **`REDIS_QUEUE_URL`**. The worker repo calls this same instance `WORKER_QUEUE_URL` — align names when touching env. It serves:
+
+- **BullMQ producer** (`@nestjs/bullmq`) — enqueue on `confirm-upload`.
+- **Queue events** — `compression.listener.ts` (`QueueEventsHost`) keeps one `QueueEvents` connection for the whole API and feeds the SSE streams.
+
+There is no pub/sub and no Upstash anymore (both dropped in favour of the queue events).
+
+## SSE stream (`GET /compressor/:id/stream`)
+
+Built in `compressor.service.ts` → `streamCompression`, with the pure state logic in `compression.stream.ts`:
+
+- **Live:** queue events for the job (`jobId === compressionId`). `progress` (the worker's `job.updateProgress(n)`, `n` in 0–100) goes straight to the client with no DB read. `completed`/`failed` trigger **one** DB read — `failed` fires on every attempt and `completed` also fires for a skipped duplicate, so the row is the source of truth for the outcome.
+- **Snapshot on open:** reads the row + the job's last stored progress (`queue.getJob(id).progress`), so a late joiner gets the current state at once.
+- The listener is subscribed **before** the snapshot read (`merge` order), so no event is lost in between; the reducer never lets status go backwards, so a late/stale snapshot is dropped.
+- Event payload: `{ status, progress, compression }` — `progress` only while `PROCESSING`, `compression` (full DTO) only on the final `COMPLETED`/`FAILED` event. The stream closes after it.
+- **Contract with the worker:** call `job.updateProgress(...)` right after claiming the row (that is what flips the client to `PROCESSING`), and write the row **before** the processor returns/throws (so `completed`/`failed` see the final state).
 
 ## Application flow
 
@@ -31,7 +45,7 @@ Everything runs on a single ARM VPS (Oracle Cloud) via Docker Compose: this API,
 2. **Upload** — the user PUTs the video directly to MinIO (never through the API).
 3. **Confirm** — `POST /compressor/confirm-upload`: the API HEADs the object to validate the upload, sets `QUEUED`, and enqueues `{ compressionId }` to BullMQ (`compression.producer.ts`: `jobId = compressionId` for dedup, 3 attempts, exponential backoff).
 4. **Compress** — the worker claims the row with a guarded `UPDATE ... WHERE status IN ('QUEUED','PROCESSING')` (at-least-once idempotency) and runs ffmpeg.
-5. **Deliver** — output goes to `compressed/{userId}/{compressionId}`; the row becomes `COMPLETED` (`outputKey`/`outputSize`) or `FAILED` (`error`). Each transition publishes to `compression:{id}`, which the SSE stream (`GET /compressor/:id/stream`) relays; the stream closes on `COMPLETED`/`FAILED`.
+5. **Deliver** — output goes to `compressed/{userId}/{compressionId}`; the row becomes `COMPLETED` (`outputKey`/`outputSize`) or `FAILED` (`error`). Progress and the final outcome reach the client through the SSE stream (`GET /compressor/:id/stream`, see above); the stream closes on `COMPLETED`/`FAILED`.
 
 ### Status lifecycle
 
@@ -52,7 +66,7 @@ Rows are only marked after the S3 delete succeeds, so failed sweeps retry natura
 | `POST` | `/compressor/confirm-upload` | Validate upload (HEAD), enqueue job |
 | `POST` | `/compressor/download` | Presigned download URL for the output |
 | `GET` | `/compressor` | List the authenticated user's compressions |
-| `GET` | `/compressor/:id/stream` | SSE status stream |
+| `GET` | `/compressor/:id/stream` | SSE status + progress stream |
 | `*` | `/api/auth/*` | better-auth routes |
 
 ## Data model
@@ -66,10 +80,10 @@ A single `Compression` model owns the full lifecycle (source → job → output)
 
 ## Project structure
 
-- `src/modules/compressor/` — controller, service, repository, DTOs, BullMQ producer (`compression.producer.ts`, `compressor.queue.ts`)
+- `src/modules/compressor/` — controller, service, repository, DTOs, BullMQ producer (`compression.producer.ts`, `compressor.queue.ts`), queue events listener (`compression.listener.ts`), SSE state (`compression.stream.ts`)
 - `src/modules/cleanup/` — cron sweeps (expired uploads/outputs)
 - `src/modules/cloud/s3.service.ts` — S3 client + presigned URLs (MinIO endpoint)
-- `src/db/` — Prisma service, Redis subscriber (SSE wake), generated client
+- `src/db/` — Prisma service, generated client
 - `src/config/` — zod env (`env.ts`), better-auth config
 - `compose.dev.yml` / `compose.prod.yml` / `compose.queue.yml` / `compose.proxy.yml` — local infra / prod API+MinIO / queue Redis / Caddy. Prod composes join the external Docker network `saturn-net`, shared with the worker.
 - `Caddyfile` — reverse proxy and automatic TLS for `api.squish.digital` and `storage.squish.digital`. Caddy issues and renews Let's Encrypt certs itself; there is no certbot and no renewal cron. It is the only container publishing a public port — API and MinIO stay on `127.0.0.1`. Certs live in the `caddy-data` volume, so **never** `docker compose down -v` this stack: re-issuing counts against Let's Encrypt's weekly limit.
@@ -80,10 +94,22 @@ A single `Compression` model owns the full lifecycle (source → job → output)
 npm run start:dev     # run API in watch mode
 npm run build         # nest build
 npm run test          # vitest run
+npm run lint          # biome lint
+npm run format        # biome format --write
+npm run check         # biome check --write (format + safe lint fixes)
 npm run db:generate   # prisma generate
 npm run db:migrate    # prisma migrate dev
 npm run db:push       # prisma db push (dev only)
 ```
+
+## Lint / format (Biome)
+
+`biome.jsonc`. Style: 4 spaces, no semicolons, double quotes, 120 cols; only TS/JS/JSON are formatted (Markdown/YAML off, JSON at 2 spaces). CI runs `biome ci .`. Two NestJS-specific settings — **don't undo them**:
+
+- `javascript.parser.unsafeParameterDecoratorsEnabled: true` — otherwise `@Body()`, `@InjectQueue()`, etc. don't parse.
+- `style/useImportType: off` — with `emitDecoratorMetadata`, injected services and `@Body()` DTOs look type-only but are needed at runtime; `import type` would break DI and `ValidationPipe`. Prefer plain imports for anything used in a constructor or as a decorated parameter type.
+
+Organize-imports is off. The Biome editor extension only finds `biome.jsonc` at the root of the opened folder — open `backend/` itself, not the parent `squish/`.
 
 ## Deploy
 

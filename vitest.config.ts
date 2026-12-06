@@ -6,16 +6,14 @@ import { defineConfig } from "vitest/config"
 export default defineConfig(({ mode }) => ({
     test: {
         globals: true,
-        root: './',
+        root: "./",
         env: loadEnv(mode, process.cwd(), ""),
-        setupFiles: ["reflect-metadata"]
+        setupFiles: ["reflect-metadata"],
     },
-    plugins: [
-        swc.vite({ module: { type: "es6" } })
-    ],
+    plugins: [swc.vite({ module: { type: "es6" } })],
     resolve: {
         alias: {
-            'src': resolve(__dirname, './src')
-        }
-    }
+            src: resolve(__dirname, "./src"),
+        },
+    },
 }))

@@ -46,12 +46,12 @@ export class S3Service extends S3Client {
             this.configService.getOrThrow("NODE_ENV") === "production"
                 ? this
                 : new S3Client({
-                    credentials,
-                    endpoint: this.configService.getOrThrow("S3_PUBLIC_ENDPOINT"),
-                    forcePathStyle: true,
-                    region: "sa-east-1",
-                    requestChecksumCalculation: "WHEN_REQUIRED",
-                })
+                      credentials,
+                      endpoint: this.configService.getOrThrow("S3_PUBLIC_ENDPOINT"),
+                      forcePathStyle: true,
+                      region: "sa-east-1",
+                      requestChecksumCalculation: "WHEN_REQUIRED",
+                  })
     }
 
     safeName(filename: string) {
@@ -110,8 +110,7 @@ export class S3Service extends S3Client {
             return await getSignedUrl(this.presignClient, command, {
                 expiresIn: this.downloadTtl,
             })
-        }
-        catch (err) {
+        } catch (err) {
             Sentry.captureMessage(`Failed to generate presigned url: ${err}`)
             throw err
         }
@@ -123,11 +122,10 @@ export class S3Service extends S3Client {
         // sourceKey, since an unfinished compression has no output.
         const items = stales.map((row) => ({ id: row.id, Key: row.outputKey ?? row.sourceKey }))
         const failedKeys = await this.sendDelete(items.map(({ Key }) => Key))
-        // First will get only the s3 objects that were delete !failedKeys.has(Key). 
+        // First will get only the s3 objects that were delete !failedKeys.has(Key).
         // After will map to get only the IDs so the cleanup can use them to update statuses .map(({id}) => id)
         return items.filter(({ Key }) => !failedKeys.has(Key)).map(({ id }) => id)
     }
-
 
     async deleteKeys(keys: string[]): Promise<void> {
         const failedKeys = await this.sendDelete(keys)
@@ -151,15 +149,15 @@ export class S3Service extends S3Client {
             const failedKeys = new Set((payload.Errors ?? []).map((err) => err.Key))
             if (failedKeys.size >= 1) {
                 Sentry.captureMessage(`Failed to delete some objects`, {
-                    level: "warning", extra: {
+                    level: "warning",
+                    extra: {
                         failedObjects: payload.Errors,
-                        totalAttempted: keys.length
-                    }
+                        totalAttempted: keys.length,
+                    },
                 })
             }
             return failedKeys
-        }
-        catch (err) {
+        } catch (err) {
             Sentry.captureException(err)
             throw err
         }

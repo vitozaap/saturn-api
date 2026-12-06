@@ -1,4 +1,16 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, MessageEvent, Param, Post, Session, Sse } from "@nestjs/common"
+import {
+    Body,
+    Controller,
+    Delete,
+    Get,
+    HttpCode,
+    HttpStatus,
+    MessageEvent,
+    Param,
+    Post,
+    Session,
+    Sse,
+} from "@nestjs/common"
 import {
     ApiBadRequestResponse,
     ApiConflictResponse,
@@ -14,6 +26,7 @@ import { Observable } from "rxjs"
 import { RequestCompressionDto } from "./dto/request-compression.dto"
 import { RequestCompressionResponseDto } from "./dto/request-compression-response.dto"
 import { CompressionResponseDto } from "./compression.mapper"
+import { CompressionStreamEventDto } from "./compression.stream"
 import { CompressorService } from "./compressor.service"
 import { UserSession } from "@thallesp/nestjs-better-auth"
 import { ApiAuthErrors } from "../../common/swagger.decorators"
@@ -24,7 +37,7 @@ import { RequestDownloadDto } from "./dto/request-download.dto"
 @ApiAuthErrors()
 @Controller("/compressor")
 export class CompressorController {
-    constructor(private readonly service: CompressorService) { }
+    constructor(private readonly service: CompressorService) {}
 
     @Post()
     @ApiOperation({
@@ -62,14 +75,14 @@ export class CompressorController {
 
     @Sse(":id/stream")
     @ApiOperation({
-        summary: "Stream a compression's status",
+        summary: "Stream a compression's status and progress",
         description:
-            "Server-Sent Events stream (text/event-stream). Emits the compression on each status change and closes once it reaches COMPLETED or FAILED. Responds 404 if the compression does not exist or is not owned by the user.",
+            "Server-Sent Events stream (text/event-stream), fed by the BullMQ queue events. The first event is the current state (status from the DB, last reported progress from the job). Then emits on every status or progress change, and closes after the COMPLETED or FAILED event, which carries the full compression. Responds 404 if the compression does not exist or is not owned by the user.",
     })
     @ApiParam({ name: "id", format: "uuid", description: "Compression id." })
     @ApiOkResponse({
-        type: CompressionResponseDto,
-        description: "Each SSE event's data is the current compression state.",
+        type: CompressionStreamEventDto,
+        description: "Each SSE event's data is { status, progress, compression }.",
     })
     @ApiNotFoundResponse({ description: "Compression not found or not owned by the user." })
     async stream(@Param("id") id: string, @Session() session: UserSession): Promise<Observable<MessageEvent>> {
@@ -91,7 +104,7 @@ export class CompressorController {
 
     @ApiOperation({
         summary: "Delete a compression",
-        description: "Deletes a single compression based on its ID and user ID"
+        description: "Deletes a single compression based on its ID and user ID",
     })
     @ApiNoContentResponse({ description: "Compression successfully deleted." })
     @ApiNotFoundResponse({ description: "Compression ID or UserId not found." })

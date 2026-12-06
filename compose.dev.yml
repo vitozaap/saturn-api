@@ -73,7 +73,8 @@ services:
         mc admin policy attach local squish-rw --user "${MINIO_USER}" || true
         exit 0
 
-  # BullMQ queue (API producer + worker consumer). AOF so jobs survive a restart.
+  # BullMQ queue (API producer + worker consumer) and its events stream, which
+  # feeds the SSE status/progress. AOF so jobs survive a restart.
   redis-queue:
     container_name: redis-queue
     networks: [saturn-net]
@@ -88,20 +89,6 @@ services:
       - "6379:6379"
     volumes:
       - redis-queue:/data
-
-  # Status pub/sub (worker publishes, API relays over SSE). Ephemeral —
-  # pub/sub messages are fire-and-forget, so no persistence needed.
-  redis-status:
-    container_name: redis-status
-    networks: [saturn-net]
-    image: redis:8-alpine
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    ports:
-      - "6380:6379"
 
   app:
     container_name: api
@@ -119,8 +106,6 @@ services:
       db:
         condition: service_healthy
       redis-queue:
-        condition: service_healthy
-      redis-status:
         condition: service_healthy
       createbucket:
         condition: service_completed_successfully

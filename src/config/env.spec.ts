@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { schema } from "./env.schema";
+import { describe, expect, it } from "vitest"
+import { schema } from "./env.schema"
 import * as Sentry from "@sentry/node"
-import z from "zod";
+import z from "zod"
 
 Sentry.init({
     dsn: process.env.SENTRY_DSN,
@@ -17,8 +17,8 @@ describe("Production environment secrets validation", () => {
                     zodIssues: parse.error.issues,
                 },
                 tags: {
-                    context: "env_validation"
-                }
+                    context: "env_validation",
+                },
             })
             // Sentry sends async; flush before the process exits or the event is lost.
             await Sentry.flush(2000)
