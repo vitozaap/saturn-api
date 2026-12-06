@@ -7,7 +7,6 @@ import { AuthConfigModule } from "./config/auth/auth.config.module"
 import type { BetterAuthOptions } from "better-auth"
 import { CompressorModule } from "./modules/compressor/compressor.module"
 import { PrismaModule } from "./db/prisma.module"
-import { RedisModule } from "./db/redis.module"
 import { SentryGlobalFilter, SentryModule } from "@sentry/nestjs/setup"
 import { APP_FILTER } from "@nestjs/core"
 import { BullModule } from "@nestjs/bullmq"
@@ -23,17 +22,24 @@ import { CleanupModule } from "./modules/cleanup/cleanup.module"
         ScheduleModule.forRoot(),
         BullModule.forRootAsync({
             inject: [ConfigService],
-            useFactory: async (configService: ConfigService<Env>) => ({
-                connection: {
-                    url: configService.getOrThrow("REDIS_QUEUE_URL"),
-                    maxRetriesPerRequest: null,
-                },
-            }),
+            useFactory: async (configService: ConfigService<Env>) => {
+                // Prod: rediss://api:<pass>@<vps>:6380, a cert signed by our own
+                // CA (worker repo, scripts/redis-tls.sh) — trust exactly that CA.
+                // Dev: plain redis://localhost:6379, no CA. Shared by the
+                // producer, the QueueEvents listener and getJob().
+                const ca = configService.get("REDIS_TLS_CA", { infer: true })
+                return {
+                    connection: {
+                        url: configService.getOrThrow("REDIS_QUEUE_URL"),
+                        maxRetriesPerRequest: null,
+                        ...(ca ? { tls: { ca } } : {}),
+                    },
+                }
+            },
         }),
         CompressorModule,
         CleanupModule,
         PrismaModule,
-        RedisModule,
         AuthModule.forRootAsync({
             isGlobal: true,
             imports: [AuthConfigModule],
@@ -49,4 +55,4 @@ import { CleanupModule } from "./modules/cleanup/cleanup.module"
         },
     ],
 })
-export class AppModule { }
+export class AppModule {}

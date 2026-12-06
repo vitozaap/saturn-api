@@ -2,7 +2,6 @@ import { ApiProperty } from "@nestjs/swagger"
 import { IsEnum, IsNotEmpty, IsOptional, IsString, Matches, MaxLength } from "class-validator"
 import { Preset } from "../../../db/generated/prisma/enums"
 
-
 export class RequestCompressionDto {
     @ApiProperty({
         maxLength: 255,

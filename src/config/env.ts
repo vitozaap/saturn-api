@@ -6,11 +6,7 @@ type Env = z.infer<typeof schema>
 const env = schema.parse(process.env)
 
 const validate = (config: Record<string, unknown>) => {
-    return schema.parse(config);
+    return schema.parse(config)
 }
 
-export {
-    env,
-    type Env,
-    validate,
-}
+export { env, type Env, validate }

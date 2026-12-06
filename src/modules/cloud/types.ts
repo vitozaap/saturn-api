@@ -5,8 +5,6 @@ type GetUploadUrlParams = {
     contentType: string
 }
 
-export type {
-    GetUploadUrlParams
-}
+export type { GetUploadUrlParams }
 
-export interface Stale extends Pick<Compression, "sourceKey" | "outputKey" | "id"> { }
+export interface Stale extends Pick<Compression, "sourceKey" | "outputKey" | "id"> {}

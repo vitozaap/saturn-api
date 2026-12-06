@@ -2,13 +2,12 @@
 
 > Control plane do **Squish**, um serviço de compressão de vídeo com upload direto pra object storage, fila de jobs e realtime status via SSE (Server-Sent-Events).
 
-[![Deploy](https://github.com/vitozaap/saturn-api/actions/workflows/deploy.yml/badge.svg)](https://github.com/vitozaap/saturn-api/actions/workflows/deploy.yml)
 [![CI](https://github.com/vitozaap/saturn-api/actions/workflows/ci.yml/badge.svg)](https://github.com/vitozaap/saturn-api/actions/workflows/ci.yml)
 [![Último commit](https://img.shields.io/github/last-commit/vitozaap/saturn-api)](https://github.com/vitozaap/saturn-api/commits)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![NestJS](https://img.shields.io/badge/NestJS-11-E0234E?logo=nestjs&logoColor=white)](https://nestjs.com/)
 
-O sistema é dividido em dois repositórios que se comunicam apenas por contratos (fila, banco e pub/sub):
+O sistema é dividido em dois repositórios que se comunicam apenas por contratos (fila + eventos da fila, e banco):
 
 | Repo | O que faz |
 |------|-------|
@@ -21,7 +20,7 @@ O sistema é dividido em dois repositórios que se comunicam apenas por contrato
 sequenceDiagram
     actor U as Usuário
     participant A as Saturn API (NestJS)
-    participant M as MinIO (S3)
+    participant M as Cloudflare R2 (S3)
     participant Q as Redis (BullMQ)
     participant W as Worker (ffmpeg)
 
@@ -34,20 +33,26 @@ sequenceDiagram
     A->>Q: enqueue { compressionId }
     A-->>U: status QUEUED
     U->>A: GET /compressor/:id/stream (SSE)
+    A-->>U: evento SSE → estado atual (snapshot)
     Q->>W: job
+    W->>W: claim da row → PROCESSING
     W->>M: download da fonte
     W->>W: ffmpeg (preset HIGH/MID/LOW)
+    W-->>Q: job.updateProgress(n)
+    Q-->>A: evento progress (QueueEvents)
+    A-->>U: evento SSE → PROCESSING, progress n
     W->>M: upload do resultado
-    W-->>A: PUBLISH compression:{id} (Redis pub/sub)
-    A-->>U: evento SSE → COMPLETED
+    W->>W: row → COMPLETED
+    Q-->>A: evento completed (QueueEvents)
+    A-->>U: evento SSE → COMPLETED (fecha o stream)
 ```
 
 **Decisões de arquitetura:**
 
 - **Upload direto pro storage** Via presigned URL, evitando que o vídeo trafegue pela API. A API só emite a URL e valida depois (`HEAD`).
-- **Status em tempo real sem polling** usando SSE. O worker publica num canal Redis (`compression:{id}`); a API mantém um stream SSE aberto e repassa cada transição.
+- **Status e progresso em tempo real sem polling** usando SSE alimentado pelos eventos da própria fila (`QueueEvents` do BullMQ). O progresso (`job.updateProgress`) vai direto pro cliente sem tocar no banco; `completed`/`failed` fazem uma leitura do banco pra confirmar o resultado final. Ao abrir o stream, o cliente recebe na hora o estado atual (status do banco + último progresso salvo no job).
 - **Idempotência na fila** — `jobId = compressionId` deduplica enqueue; o worker "pega" o job com `UPDATE ... WHERE status IN ('QUEUED','PROCESSING')`, então entregas duplicadas são no-op.
-- **Dois Redis** — BullMQ consome muitos comandos, então roda num Redis em um container na VPS; o pub/sub de status usa Upstash, já que consome bem menos.
+- **Um Redis só** — o Redis da fila roda na VPS, junto do worker (que é dono dele). A API, no Railway, conecta pela internet com **TLS nativo** do Redis (porta `6380`, certificado de uma CA própria) e um usuário ACL restrito às chaves do BullMQ. O banco guarda só as transições de status (histórico); o progresso é efêmero e fica no job.
 - **Ciclo de vida:** `PENDING_UPLOAD → QUEUED → PROCESSING → COMPLETED | FAILED`.
 
 ## Tecnologias
@@ -58,12 +63,13 @@ sequenceDiagram
 | Banco | PostgreSQL ([Neon](https://neon.tech/)) via [Prisma 7](https://www.prisma.io/) |
 | Autenticação | [better-auth](https://www.better-auth.com/) (sessões anônimas, adapter Prisma) |
 | Fila | [BullMQ](https://docs.bullmq.io/) (producer) + Redis |
-| Object storage | [MinIO](https://min.io/) — S3-compatible, AWS SDK v3 + presigned URLs |
-| Tempo real | Server-Sent Events (RxJS `Observable`) + Redis pub/sub |
+| Object storage | [Cloudflare R2](https://developers.cloudflare.com/r2/) — API S3, AWS SDK v3 + presigned URLs |
+| Tempo real | Server-Sent Events (RxJS `Observable`) + BullMQ `QueueEvents` |
 | Docs de API | Swagger (OpenAPI) + [Scalar](https://scalar.com/) em `/reference` |
 | Observabilidade | [Sentry](https://sentry.io/) |
 | Testes | [Vitest](https://vitest.dev/) (unit, rodando no CI em ARM) |
-| Deploy | Docker multi-stage → [ghcr.io](https://ghcr.io) → VPS ARM via GitHub Actions |
+| Lint / format | [Biome](https://biomejs.dev/) |
+| Deploy | [Railway](https://railway.com/) (Dockerfile, migrations no pre-deploy) |
 
 ## Endpoints
 
@@ -74,7 +80,7 @@ Documentação completa em **`/reference`** (Scalar) com o schema do better-auth
 | `POST` | `/compressor` | Cria a compressão e retorna a presigned URL de upload |
 | `POST` | `/compressor/confirm-upload` | Valida o upload no storage e enfileira o job |
 | `GET` | `/compressor` | Lista as compressões do usuário autenticado |
-| `GET` | `/compressor/:id/stream` | **SSE** Emite o estado a cada transição, fecha em `COMPLETED`/`FAILED` |
+| `GET` | `/compressor/:id/stream` | **SSE** Emite `{ status, progress, compression }`: estado atual ao abrir, cada mudança de status/progresso, e fecha em `COMPLETED`/`FAILED` |
 | `*` | `/api/auth/*` | Rotas do better-auth (sessão anônima, etc.) |
 
 ## Modelo de dados
@@ -94,11 +100,11 @@ Pré-requisitos: Node 24+, Docker.
 # 1. Dependências
 npm ci
 
-# 2. Infra local (Postgres/MinIO/Redis)
+# 2. Infra local (Postgres/Redis)
 docker compose -f compose.dev.yml up -d
 
 # 3. Configura o ambiente
-cp .env.example .env   # preencha as variáveis
+cp .env.example .env   # preencha as variáveis (storage: bucket de dev no R2, com CORS pra localhost)
 
 # 4. Prisma
 npm run db:generate
@@ -115,15 +121,25 @@ npm run test        # vitest run
 npm run test:cov    # tests + coverage
 ```
 
+Lint e formatação (Biome, config em `biome.jsonc`):
+
+```bash
+npm run lint        # biome lint
+npm run format      # biome format --write
+npm run check       # formatação + correções seguras de lint
+```
+
 ## Deploy
 
-Push na `main` dispara o pipeline (`.github/workflows/deploy.yml`):
+A API roda no **Railway**, conectado ao repositório: push na `main` builda o `Dockerfile` e faz o deploy (config em `railway.json`).
 
-1. Build da imagem (multi-stage, ARM64) e push pro **ghcr.io**.
-2. Migrations do Prisma rodam **apenas** quando `prisma/migrations/**` muda (ou manualmente se precisar).
-3. SSH na VPS → `docker compose pull && up`.
+1. Build da imagem (multi-stage) pelo próprio Railway.
+2. **Pre-deploy:** `npx prisma migrate deploy` roda dentro da imagem antes da versão nova receber tráfego; se falhar, o deploy para. Usa `DATABASE_URL_DIRECT` (conexão direta do Neon) quando definida.
+3. A versão nova sobe; o Railway injeta `PORT`.
 
-Os composes de API, worker e fila são separados e se comunicam pela rede Docker externa `saturn-net`. O MinIO tem lifecycle rule que expira uploads brutos em 1 dia (permanece somente o resultado comprimido).
+No painel do Railway: **sleep desligado** (derrubaria o `QueueEvents`, os SSE abertos e os crons), **1 réplica** (os crons de limpeza rodariam uma vez por réplica), região perto do Neon e domínio `api.squish.digital`.
+
+O worker e o Redis da fila ficam na VPS, deployados pelo repo do worker. O storage é o Cloudflare R2: o bucket tem lifecycle rule que expira uploads brutos em 1 dia (permanece somente o resultado comprimido) e CORS liberando o front — os dois configurados no painel da Cloudflare.
 
 ## Referências
 

@@ -39,7 +39,7 @@ describe("RequestCompressionDto", () => {
         expect(props).toContain("contentType")
     })
     it("Should refuses invalid preset", async () => {
-        const errors = await validateDto({...valid, preset: "INVALID"})
+        const errors = await validateDto({ ...valid, preset: "INVALID" })
         expect(errors[0].property).toBe("preset")
         expect(errors[0].constraints).toHaveProperty("isEnum")
     })

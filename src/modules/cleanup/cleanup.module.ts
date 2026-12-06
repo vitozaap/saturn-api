@@ -1,17 +1,17 @@
-import { Module } from "@nestjs/common";
-import { S3Module } from "../cloud/s3.module";
-import { CleanupService } from "./cleanup.service";
-import { CleanupContract } from "./cleanup.contract";
-import { CleanupRepository } from "./cleanup.repository";
-
+import { Module } from "@nestjs/common"
+import { S3Module } from "../cloud/s3.module"
+import { CleanupService } from "./cleanup.service"
+import { CleanupContract } from "./cleanup.contract"
+import { CleanupRepository } from "./cleanup.repository"
 
 @Module({
     imports: [S3Module],
-    providers: [CleanupService,
+    providers: [
+        CleanupService,
         {
             provide: CleanupContract,
-            useClass: CleanupRepository
-        }
+            useClass: CleanupRepository,
+        },
     ],
 })
-export class CleanupModule { }
+export class CleanupModule {}
