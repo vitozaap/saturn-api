@@ -3,9 +3,9 @@ services:
         image: caddy:2-alpine
         container_name: proxy
         restart: always
-        # Joins saturn-net so it reaches api:3000 and minio:9000 by service name.
-        # Those two stay bound to 127.0.0.1 on the host — Caddy is the only
-        # container publishing a public port.
+        # Joins saturn-net so it reaches api:3000 by service name. The API stays
+        # bound to 127.0.0.1 on the host — Caddy is the only container
+        # publishing a public port.
         networks: [saturn-net]
         ports:
             - "80:80"

@@ -8,10 +8,11 @@ export const schema = z.object({
     BUCKET: z.string().nonempty(),
     UPLOADS_PATH: z.string().nonempty(),
     NODE_ENV: z.string().nonempty(),
-    MINIO_USER: z.string().nonempty(),
-    MINIO_PASSWORD: z.string().nonempty(),
+    // Cloudflare R2 (S3 API): https://<ACCOUNT_ID>.r2.cloudflarestorage.com and
+    // the access key pair of an R2 API token scoped to BUCKET.
     S3_ENDPOINT: z.url().nonempty(),
-    S3_PUBLIC_ENDPOINT: z.url().nonempty().optional(),
+    S3_ACCESS_KEY_ID: z.string().nonempty(),
+    S3_SECRET_ACCESS_KEY: z.string().nonempty(),
     SENTRY_DSN: z.url().nonempty(),
     // Local Redis on the VPS: BullMQ producer + QueueEvents (SSE status/progress).
     REDIS_QUEUE_URL: z.url().nonempty(),
