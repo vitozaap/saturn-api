@@ -6,7 +6,7 @@ Guidance for working in this repository (the **API** of the Squish video compres
 
 The **NestJS control-plane API** of Squish: authenticates users, issues presigned upload/download URLs, tracks the lifecycle of each compression in Postgres, enqueues jobs to BullMQ, and streams status over SSE.
 
-This API, the queue Redis and the worker run on a single ARM VPS (Oracle Cloud) via Docker Compose; object storage is Cloudflare R2. The ffmpeg work runs in a **separate repo** ([`saturn-compression-worker`](https://github.com/vitozaap/saturn-compression-worker)); the two communicate only through shared contracts (queue + its events, database) — never by importing each other's code.
+This API runs on **Railway**; the worker and the queue Redis run on an ARM VPS (Oracle Cloud), both owned by the worker repo; object storage is Cloudflare R2; Postgres is Neon. The ffmpeg work runs in a **separate repo** ([`saturn-compression-worker`](https://github.com/vitozaap/saturn-compression-worker)); the two communicate only through shared contracts (queue + its events, database) — never by importing each other's code.
 
 ## Tech stack
 
@@ -22,18 +22,18 @@ This API, the queue Redis and the worker run on a single ARM VPS (Oracle Cloud) 
 
 ## Redis
 
-A single self-hosted Redis on the VPS (`compose.queue.yml`), **`REDIS_QUEUE_URL`**. The worker repo calls this same instance `WORKER_QUEUE_URL` — align names when touching env. It serves:
+A single self-hosted Redis on the VPS, **owned and deployed by the worker repo** (`compose.queue.yml` there). The API reaches it over the internet: **`REDIS_QUEUE_URL=rediss://api:<pass>@<vps-host>:6380`** — native Redis TLS on `6380`, ACL user `api` (keys `~bull:*`, no dangerous commands). The server cert is signed by a **private CA** (worker repo, `scripts/redis-tls.sh`), so the API must trust it via **`REDIS_TLS_CA`** (PEM); `app.module.ts` passes it as `tls.ca` to the BullMQ connection. The worker uses the internal plaintext port `6379` on the Docker network. Locally, `compose.dev.yml` runs a plain Redis (`redis://localhost:6379`, no CA). It serves:
 
 - **BullMQ producer** (`@nestjs/bullmq`) — enqueue on `confirm-upload`.
 - **Queue events** — `compression.listener.ts` (`QueueEventsHost`) keeps one `QueueEvents` connection for the whole API and feeds the SSE streams.
 
-There is no pub/sub and no Upstash anymore (both dropped in favour of the queue events).
+The worker repo calls this instance `WORKER_QUEUE_URL`. There is no pub/sub and no Upstash anymore (both dropped in favour of the queue events).
 
 ## SSE stream (`GET /compressor/:id/stream`)
 
 Built in `compressor.service.ts` → `streamCompression`, with the pure state logic in `compression.stream.ts`:
 
-- **Live:** queue events for the job (`jobId === compressionId`). `progress` (the worker's `job.updateProgress(n)`, `n` in 0–100) goes straight to the client with no DB read. `completed`/`failed` trigger **one** DB read — `failed` fires on every attempt and `completed` also fires for a skipped duplicate, so the row is the source of truth for the outcome.
+- **Live:** queue events for the job (`jobId === compressionId`). `progress` (the worker's `job.updateProgress(n)`, `n` in 0–100) goes straight to the client with no DB read. `completed`/`failed` trigger **one** DB read — the row, not the event, is the source of truth for the outcome (`completed` also fires for a skipped duplicate). On BullMQ 5.80 `failed` only fires when the job fails for good (a retried attempt emits `delayed`), but reading on every `failed` keeps it correct either way.
 - **Snapshot on open:** reads the row + the job's last stored progress (`queue.getJob(id).progress`), so a late joiner gets the current state at once.
 - The listener is subscribed **before** the snapshot read (`merge` order), so no event is lost in between; the reducer never lets status go backwards, so a late/stale snapshot is dropped.
 - Event payload: `{ status, progress, compression }` — `progress` only while `PROCESSING`, `compression` (full DTO) only on the final `COMPLETED`/`FAILED` event. The stream closes after it.
@@ -65,7 +65,7 @@ Built in `compressor.service.ts` → `streamCompression`, with the pure state lo
 - weekly: `PENDING_UPLOAD`/`FAILED` older than 15 min → delete object, mark `EXPIRED`
 - weekly: `COMPLETED` older than 7 days → delete output, mark `EXPIRED`
 
-Both sweeps run weekly on purpose: they were per-minute/daily, which burned VPS CPU and Neon compute hours for almost always empty result sets. The R2 lifecycle rule is what actually keeps storage bounded between sweeps.
+Both sweeps run weekly on purpose: they were per-minute/daily, which burned CPU and Neon compute hours for almost always empty result sets. The R2 lifecycle rule is what actually keeps storage bounded between sweeps.
 
 Rows are only marked after the S3 delete succeeds, so failed sweeps retry naturally. The R2 bucket also has a lifecycle rule expiring raw uploads after 1 day.
 
@@ -96,8 +96,8 @@ A single `Compression` model owns the full lifecycle (source → job → output)
 - `src/modules/cloud/s3.service.ts` — S3 client + presigned URLs (R2)
 - `src/db/` — Prisma service, generated client
 - `src/config/` — zod env (`env.ts`), better-auth config
-- `compose.dev.yml` / `compose.prod.yml` / `compose.queue.yml` / `compose.proxy.yml` — local infra (Postgres + Redis) / prod API / queue Redis / Caddy. Prod composes join the external Docker network `saturn-net`, shared with the worker.
-- `Caddyfile` — reverse proxy and automatic TLS for `api.squish.digital`. Caddy issues and renews Let's Encrypt certs itself; there is no certbot and no renewal cron. It is the only container publishing a public port — the API stays on `127.0.0.1`. Certs live in the `caddy-data` volume, so **never** `docker compose down -v` this stack: re-issuing counts against Let's Encrypt's weekly limit.
+- `compose.dev.yml` — local infra only (Postgres + plain Redis). Production has no compose here: the API runs on Railway.
+- `railway.json` — Railway config as code (Dockerfile build, `prisma migrate deploy` as pre-deploy command).
 
 ## Common commands
 
@@ -124,7 +124,12 @@ Organize-imports is off. The Biome editor extension only finds `biome.jsonc` at 
 
 ## Deploy
 
-Push to `main` triggers `.github/workflows/deploy.yml`: multi-stage ARM64 image → ghcr.io → SSH into the VPS → `docker compose pull && up`. Prisma migrations run only when `prisma/migrations/**` changes.
+**Railway**, connected to the GitHub repo: a push to `main` builds the `Dockerfile` and deploys (`railway.json`). There is no deploy workflow in this repo anymore (CI in `.github/workflows/ci.yml` still runs Biome + tests on PRs to `main`).
+
+- **Migrations:** `npx prisma migrate deploy` runs as Railway's **pre-deploy command**, inside the built image, before the new version takes traffic; a failure stops the deploy. That is why `prisma` is a regular dependency (kept by `npm prune --omit=dev`) and the image ships `prisma.config.ts` + `prisma/`. It connects with `DATABASE_URL_DIRECT` (Neon direct, non-pooled) when set, else `DATABASE_URL`. Every deploy runs it; it's a no-op when nothing is pending.
+- **Dashboard settings** (not in `railway.json`): app **sleeping off** (it would kill the `QueueEvents` connection, open SSE streams and the cleanup crons), **1 replica** (the crons would run once per replica), region close to Neon, custom domain `api.squish.digital`.
+- **Env vars:** everything in `env.schema.ts`, notably `REDIS_QUEUE_URL` (`rediss://...:6380`), `REDIS_TLS_CA`, `DATABASE_URL_DIRECT`. `PORT` is injected by Railway; `main.ts` reads it.
+- SSE goes through Railway's proxy; if it ever cuts a long stream, `EventSource` reconnects and the snapshot on open restores the state.
 
 ## GitHub / Git workflow
 
