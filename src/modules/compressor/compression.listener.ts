@@ -27,8 +27,10 @@ export class CompressionEventsListener extends QueueEventsHost {
         this.events$.next({ jobId, type: "completed" })
     }
 
-    // Fires on EVERY failed attempt, not only the last one. Consumers must not
-    // treat it as terminal — the row only becomes FAILED on the last attempt.
+    // On BullMQ 5.x (verified on 5.80) this fires only when the job fails for
+    // good: an attempt that will be retried emits 'delayed' instead. Consumers
+    // still read the row rather than trusting the event alone, which stays
+    // correct if a future version emits it per attempt.
     @OnQueueEvent("failed")
     onFailed({ jobId }: { jobId: string }) {
         this.events$.next({ jobId, type: "failed" })

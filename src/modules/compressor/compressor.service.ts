@@ -79,8 +79,9 @@ export class CompressorService {
 
         // Queue events for this job. progress → straight through, no DB read.
         // completed/failed → one DB read: the worker commits the row before
-        // BullMQ emits them, and the read sorts out the two traps ('failed'
-        // fires on every attempt; 'completed' also fires for a skipped duplicate).
+        // BullMQ emits them, and the row — not the event — is the outcome
+        // ('completed' also fires for a skipped duplicate; reading on 'failed'
+        // stays correct even if a BullMQ version emits it per attempt).
         const live$ = this.events.forJob(id).pipe(
             concatMap((e): Observable<StreamInput> => {
                 if (e.type !== "progress") return this.readRow(userId, id)
