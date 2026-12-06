@@ -14,8 +14,17 @@ export const schema = z.object({
     S3_ACCESS_KEY_ID: z.string().nonempty(),
     S3_SECRET_ACCESS_KEY: z.string().nonempty(),
     SENTRY_DSN: z.url().nonempty(),
-    // Local Redis on the VPS: BullMQ producer + QueueEvents (SSE status/progress).
+    // Queue Redis on the VPS (owned by the worker repo): BullMQ producer +
+    // QueueEvents (SSE status/progress). Prod: rediss://api:<pass>@<vps>:6380.
     REDIS_QUEUE_URL: z.url().nonempty(),
+    // PEM of the private CA that signed the Redis TLS cert. Required with
+    // rediss:// (the cert isn't publicly trusted); unset for the plain dev Redis.
+    // Escaped "\n" (single-line env UIs) is turned back into newlines.
+    REDIS_TLS_CA: z
+        .string()
+        .transform((pem) => pem.replace(/\\n/g, "\n").trim())
+        .pipe(z.string().startsWith("-----BEGIN CERTIFICATE-----"))
+        .optional(),
     PRESIGN_DOWNLOAD_TTL: z.coerce.number().int().positive().default(300),
     PRESIGN_UPLOAD_TTL: z.coerce.number().int().positive().default(900),
     RESEND_API_KEY: z.string().nonempty(),
