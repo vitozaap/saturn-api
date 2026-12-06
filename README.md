@@ -21,7 +21,7 @@ O sistema é dividido em dois repositórios que se comunicam apenas por contrato
 sequenceDiagram
     actor U as Usuário
     participant A as Saturn API (NestJS)
-    participant M as MinIO (S3)
+    participant M as Cloudflare R2 (S3)
     participant Q as Redis (BullMQ)
     participant W as Worker (ffmpeg)
 
@@ -64,7 +64,7 @@ sequenceDiagram
 | Banco | PostgreSQL ([Neon](https://neon.tech/)) via [Prisma 7](https://www.prisma.io/) |
 | Autenticação | [better-auth](https://www.better-auth.com/) (sessões anônimas, adapter Prisma) |
 | Fila | [BullMQ](https://docs.bullmq.io/) (producer) + Redis |
-| Object storage | [MinIO](https://min.io/) — S3-compatible, AWS SDK v3 + presigned URLs |
+| Object storage | [Cloudflare R2](https://developers.cloudflare.com/r2/) — API S3, AWS SDK v3 + presigned URLs |
 | Tempo real | Server-Sent Events (RxJS `Observable`) + BullMQ `QueueEvents` |
 | Docs de API | Swagger (OpenAPI) + [Scalar](https://scalar.com/) em `/reference` |
 | Observabilidade | [Sentry](https://sentry.io/) |
@@ -101,11 +101,11 @@ Pré-requisitos: Node 24+, Docker.
 # 1. Dependências
 npm ci
 
-# 2. Infra local (Postgres/MinIO/Redis)
+# 2. Infra local (Postgres/Redis)
 docker compose -f compose.dev.yml up -d
 
 # 3. Configura o ambiente
-cp .env.example .env   # preencha as variáveis
+cp .env.example .env   # preencha as variáveis (storage: bucket de dev no R2, com CORS pra localhost)
 
 # 4. Prisma
 npm run db:generate
@@ -138,7 +138,7 @@ Push na `main` dispara o pipeline (`.github/workflows/deploy.yml`):
 2. Migrations do Prisma rodam **apenas** quando `prisma/migrations/**` muda (ou manualmente se precisar).
 3. SSH na VPS → `docker compose pull && up`.
 
-Os composes de API, worker e fila são separados e se comunicam pela rede Docker externa `saturn-net`. O MinIO tem lifecycle rule que expira uploads brutos em 1 dia (permanece somente o resultado comprimido).
+Os composes de API, worker e fila são separados e se comunicam pela rede Docker externa `saturn-net`. O storage é o Cloudflare R2: o bucket tem lifecycle rule que expira uploads brutos em 1 dia (permanece somente o resultado comprimido) e CORS liberando o front — os dois configurados no painel da Cloudflare.
 
 ## Referências
 
