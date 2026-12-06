@@ -4,10 +4,9 @@ import { PrismaService } from "../../db/prisma.service"
 import { RequestCompressionDto } from "./dto/request-compression.dto"
 import { PrismaClientKnownRequestError } from "../../db/generated/prisma/internal/prismaNamespace"
 
-
 @Injectable()
 export class CompressorRepository implements CompressorContract {
-    constructor(private readonly prisma: PrismaService) { }
+    constructor(private readonly prisma: PrismaService) {}
     async saveCompression(userId: string, sourceKey: string, dto: RequestCompressionDto) {
         return await this.prisma.compression.create({
             data: {
@@ -50,12 +49,12 @@ export class CompressorRepository implements CompressorContract {
             where: {
                 id: id,
                 userId: userId,
-                status: "COMPLETED"
+                status: "COMPLETED",
             },
             select: {
                 outputKey: true,
-                filename: true
-            }
+                filename: true,
+            },
         })
 
         return !row?.outputKey ? null : { outputKey: row.outputKey, filename: row.filename }

@@ -1,7 +1,19 @@
 import { ConflictException, Injectable, MessageEvent, NotFoundException } from "@nestjs/common"
 import { InjectQueue } from "@nestjs/bullmq"
 import type { Queue } from "bullmq"
-import { concatMap, defer, distinctUntilChanged, EMPTY, filter, map, merge, Observable, of, scan, takeWhile } from "rxjs"
+import {
+    concatMap,
+    defer,
+    distinctUntilChanged,
+    EMPTY,
+    filter,
+    map,
+    merge,
+    Observable,
+    of,
+    scan,
+    takeWhile,
+} from "rxjs"
 import { S3Service } from "../cloud/s3.service"
 import { CompressorContract } from "./compressor.contract"
 import { RequestCompressionDto } from "./dto/request-compression.dto"
@@ -23,7 +35,7 @@ export class CompressorService {
         private readonly events: CompressionEventsListener,
         private readonly producer: CompressionProducer,
         @InjectQueue(COMPRESSIONS_QUEUE) private readonly queue: Queue,
-    ) { }
+    ) {}
 
     async requestCompression(userId: string, dto: RequestCompressionDto) {
         const sourceKey = this.s3.generateSourceKey(userId, dto.filename)
@@ -84,7 +96,7 @@ export class CompressorService {
             const [row, job] = await Promise.all([
                 this.repository.findOwnedById(userId, id),
                 this.queue.getJob(id).catch(() => undefined),
-            ])  
+            ])
             return row ? { kind: "row", row, progress: toPercent(job?.progress) } : null
         }).pipe(filter((input) => input !== null))
 

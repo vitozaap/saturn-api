@@ -1,4 +1,16 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, MessageEvent, Param, Post, Session, Sse } from "@nestjs/common"
+import {
+    Body,
+    Controller,
+    Delete,
+    Get,
+    HttpCode,
+    HttpStatus,
+    MessageEvent,
+    Param,
+    Post,
+    Session,
+    Sse,
+} from "@nestjs/common"
 import {
     ApiBadRequestResponse,
     ApiConflictResponse,
@@ -25,7 +37,7 @@ import { RequestDownloadDto } from "./dto/request-download.dto"
 @ApiAuthErrors()
 @Controller("/compressor")
 export class CompressorController {
-    constructor(private readonly service: CompressorService) { }
+    constructor(private readonly service: CompressorService) {}
 
     @Post()
     @ApiOperation({
@@ -92,7 +104,7 @@ export class CompressorController {
 
     @ApiOperation({
         summary: "Delete a compression",
-        description: "Deletes a single compression based on its ID and user ID"
+        description: "Deletes a single compression based on its ID and user ID",
     })
     @ApiNoContentResponse({ description: "Compression successfully deleted." })
     @ApiNotFoundResponse({ description: "Compression ID or UserId not found." })

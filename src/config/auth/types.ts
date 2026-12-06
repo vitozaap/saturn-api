@@ -1,5 +1,3 @@
-import { AuthConfigService } from './auth.config.service';
+import { AuthConfigService } from "./auth.config.service"
 
-export type AuthConfigType = ReturnType<
-    (typeof AuthConfigService)['useFactory']
->;
+export type AuthConfigType = ReturnType<(typeof AuthConfigService)["useFactory"]>

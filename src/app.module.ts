@@ -47,4 +47,4 @@ import { CleanupModule } from "./modules/cleanup/cleanup.module"
         },
     ],
 })
-export class AppModule { }
+export class AppModule {}

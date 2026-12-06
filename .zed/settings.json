@@ -1,25 +1,25 @@
 // Zed project settings. Biome (extension "biome") formats; Prettier and the
 // ESLint language server are off — this repo uses neither.
 {
-    "format_on_save": "on",
-    "languages": {
-        "TypeScript": {
-            "language_servers": ["!eslint", "..."],
-            "formatter": { "language_server": { "name": "biome" } },
-            "prettier": { "allowed": false }
-        },
-        "JavaScript": {
-            "language_servers": ["!eslint", "..."],
-            "formatter": { "language_server": { "name": "biome" } },
-            "prettier": { "allowed": false }
-        },
-        "JSON": {
-            "formatter": { "language_server": { "name": "biome" } },
-            "prettier": { "allowed": false }
-        },
-        "JSONC": {
-            "formatter": { "language_server": { "name": "biome" } },
-            "prettier": { "allowed": false }
-        }
+  "format_on_save": "on",
+  "languages": {
+    "TypeScript": {
+      "language_servers": ["!eslint", "..."],
+      "formatter": { "language_server": { "name": "biome" } },
+      "prettier": { "allowed": false }
+    },
+    "JavaScript": {
+      "language_servers": ["!eslint", "..."],
+      "formatter": { "language_server": { "name": "biome" } },
+      "prettier": { "allowed": false }
+    },
+    "JSON": {
+      "formatter": { "language_server": { "name": "biome" } },
+      "prettier": { "allowed": false }
+    },
+    "JSONC": {
+      "formatter": { "language_server": { "name": "biome" } },
+      "prettier": { "allowed": false }
     }
+  }
 }

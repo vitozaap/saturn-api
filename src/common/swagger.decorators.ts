@@ -1,5 +1,5 @@
-import { applyDecorators } from "@nestjs/common";
-import { ApiUnauthorizedResponse } from "@nestjs/swagger";
+import { applyDecorators } from "@nestjs/common"
+import { ApiUnauthorizedResponse } from "@nestjs/swagger"
 
 // Documents the response better-auth returns when a protected endpoint is hit
 // without a valid session. The global AuthGuard throws before the handler runs,
@@ -13,4 +13,4 @@ export const ApiAuthErrors = () =>
                 example: { code: "UNAUTHORIZED", message: "Unauthorized" },
             },
         }),
-    );
+    )
