@@ -7,6 +7,7 @@ import { S3Module } from "../cloud/s3.module"
 import { BullModule } from "@nestjs/bullmq"
 import { COMPRESSIONS_QUEUE } from "./compressor.queue"
 import { CompressionProducer } from "./compression.producer"
+import { CompressionEventsListener } from "./compression.listener"
 
 @Module({
     imports: [
@@ -19,6 +20,7 @@ import { CompressionProducer } from "./compression.producer"
     providers: [
         CompressorService,
         CompressionProducer,
+        CompressionEventsListener,
         {
             provide: CompressorContract,
             useClass: CompressorRepository,

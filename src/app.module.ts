@@ -7,7 +7,6 @@ import { AuthConfigModule } from "./config/auth/auth.config.module"
 import type { BetterAuthOptions } from "better-auth"
 import { CompressorModule } from "./modules/compressor/compressor.module"
 import { PrismaModule } from "./db/prisma.module"
-import { RedisModule } from "./db/redis.module"
 import { SentryGlobalFilter, SentryModule } from "@sentry/nestjs/setup"
 import { APP_FILTER } from "@nestjs/core"
 import { BullModule } from "@nestjs/bullmq"
@@ -33,7 +32,6 @@ import { CleanupModule } from "./modules/cleanup/cleanup.module"
         CompressorModule,
         CleanupModule,
         PrismaModule,
-        RedisModule,
         AuthModule.forRootAsync({
             isGlobal: true,
             imports: [AuthConfigModule],

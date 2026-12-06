@@ -5,10 +5,12 @@ import { CompressorService } from "./compressor.service"
 import { Test } from "@nestjs/testing"
 import { S3Service } from "../cloud/s3.service"
 import { CompressorContract } from "./compressor.contract"
-import { RedisSubscriberService } from "../../db/redis.subscriber.service"
+import { getQueueToken } from "@nestjs/bullmq"
 import { Compression } from "../../db/generated/prisma/client"
 import { RequestCompressionDto } from "./dto/request-compression.dto"
 import { CompressionProducer } from "./compression.producer"
+import { CompressionEventsListener, CompressionQueueEvent } from "./compression.listener"
+import { COMPRESSIONS_QUEUE } from "./compressor.queue"
 
 function makeRow(overrides: Partial<Compression> = {}): Compression {
     return {
@@ -49,8 +51,13 @@ describe("CompressorService", () => {
         findSourceKeyById: vi.fn(),
         findOutputKeyById: vi.fn(),
     } satisfies CompressorContract
+    // Queue events for the job under test; tests push into it.
+    let queueEvents: Subject<CompressionQueueEvent>
     const mockEvents = {
-        channel: vi.fn(() => new Subject<string>()),
+        forJob: vi.fn(() => queueEvents.asObservable()),
+    }
+    const mockQueue = {
+        getJob: vi.fn(),
     }
     const mockProducer = {
         enqueue: vi.fn(),
@@ -58,7 +65,8 @@ describe("CompressorService", () => {
 
     beforeEach(async () => {
         vi.clearAllMocks()
-        mockEvents.channel.mockImplementation(() => new Subject<string>())
+        queueEvents = new Subject<CompressionQueueEvent>()
+        mockQueue.getJob.mockResolvedValue(undefined)
         const moduleRef = await Test.createTestingModule({
             providers: [
                 CompressorService,
@@ -75,8 +83,12 @@ describe("CompressorService", () => {
                     useValue: mockProducer,
                 },
                 {
-                    provide: RedisSubscriberService,
+                    provide: CompressionEventsListener,
                     useValue: mockEvents,
+                },
+                {
+                    provide: getQueueToken(COMPRESSIONS_QUEUE),
+                    useValue: mockQueue,
                 },
             ],
         }).compile()
@@ -183,7 +195,21 @@ describe("CompressorService", () => {
             await expect(compressorService.streamCompression("u1", "x")).rejects.toBeInstanceOf(NotFoundException)
         })
 
-        it("Should emit the snapshot and closes when the state is already terminal", async () => {
+        type StreamData = { status: string; progress: number | null; compression: Record<string, unknown> | null }
+        const tick = () => new Promise((r) => setTimeout(r, 0))
+
+        async function collect() {
+            const obs = await compressorService.streamCompression("u1", "comp-1")
+            const collected: StreamData[] = []
+            const done = new Promise<void>((resolve) =>
+                obs.subscribe({ next: (e) => collected.push(e.data as StreamData), complete: resolve }),
+            )
+            await tick() // let the snapshot read resolve
+            return { collected, done }
+        }
+        const statuses = (c: StreamData[]) => c.map(({ status, progress }) => ({ status, progress }))
+
+        it("Should emit the snapshot and close when the state is already terminal", async () => {
             const row = makeRow({ status: "COMPLETED", sourceSize: 100n, outputSize: 40n })
             mockCompressorRepository.findOwnedById.mockResolvedValue(row)
             const obs = await compressorService.streamCompression("u1", "comp-1")
@@ -191,31 +217,75 @@ describe("CompressorService", () => {
             expect(events).toHaveLength(1)
             expect(events[0].data).toMatchObject({
                 status: "COMPLETED",
-                sourceSize: "100",
-                outputSize: "40",
-                ratio: 0.4,
+                progress: null,
+                compression: { status: "COMPLETED", sourceSize: "100", outputSize: "40", ratio: 0.4 },
             })
+            expect(mockEvents.forJob).toHaveBeenCalledWith("comp-1")
         })
 
-        it("Should re-read on a Redis ping and closes once it reaches a terminal state", async () => {
-            const pings = new Subject<string>()
-            mockEvents.channel.mockReturnValue(pings)
+        it("Should relay progress without reading the DB, then close on completed", async () => {
             mockCompressorRepository.findOwnedById
-                .mockResolvedValueOnce(makeRow({ status: "PROCESSING" })) // ownership check
-                .mockResolvedValueOnce(makeRow({ status: "PROCESSING" })) // t=0 safety poll
+                .mockResolvedValueOnce(makeRow({ status: "QUEUED" })) // ownership check
+                .mockResolvedValueOnce(makeRow({ status: "QUEUED" })) // snapshot
                 .mockResolvedValue(makeRow({ status: "COMPLETED", sourceSize: 100n, outputSize: 40n }))
 
-            const obs = await compressorService.streamCompression("u1", "comp-1")
-            const collected: { data: { status: string } }[] = []
-            const done = new Promise<void>((resolve) =>
-                obs.subscribe({ next: (e) => collected.push(e as any), complete: resolve }),
-            )
-            await new Promise((r) => setTimeout(r, 5)) // let the t=0 poll emit PROCESSING
-            pings.next("queued")
+            const { collected, done } = await collect()
+            queueEvents.next({ jobId: "comp-1", type: "progress", data: 40 })
+            queueEvents.next({ jobId: "comp-1", type: "progress", data: 80.4 })
+            expect(mockCompressorRepository.findOwnedById).toHaveBeenCalledTimes(2)
+            queueEvents.next({ jobId: "comp-1", type: "completed" })
             await done
 
-            expect(collected.map((e) => e.data.status)).toEqual(["PROCESSING", "COMPLETED"])
-            expect(mockEvents.channel).toHaveBeenCalledWith("compression:comp-1")
+            expect(statuses(collected)).toEqual([
+                { status: "QUEUED", progress: null },
+                { status: "PROCESSING", progress: 40 },
+                { status: "PROCESSING", progress: 80 },
+                { status: "COMPLETED", progress: null },
+            ])
+            expect(collected.at(-1)?.compression).toMatchObject({ outputSize: "40", ratio: 0.4 })
+        })
+
+        it("Should keep streaming after a non-final failed attempt and close on the final one", async () => {
+            mockCompressorRepository.findOwnedById
+                .mockResolvedValueOnce(makeRow({ status: "PROCESSING" })) // ownership check
+                .mockResolvedValueOnce(makeRow({ status: "PROCESSING" })) // snapshot
+                .mockResolvedValueOnce(makeRow({ status: "PROCESSING" })) // attempt 1 failed, retry pending
+                .mockResolvedValue(makeRow({ status: "FAILED", error: "ffmpeg exited code=1" }))
+
+            const { collected, done } = await collect()
+            queueEvents.next({ jobId: "comp-1", type: "failed" })
+            await tick()
+            expect(collected.map((e) => e.status)).toEqual(["PROCESSING"])
+
+            queueEvents.next({ jobId: "comp-1", type: "progress", data: 10 }) // retry running
+            queueEvents.next({ jobId: "comp-1", type: "failed" })
+            await done
+
+            expect(statuses(collected)).toEqual([
+                { status: "PROCESSING", progress: null },
+                { status: "PROCESSING", progress: 10 },
+                { status: "FAILED", progress: null },
+            ])
+            expect(collected.at(-1)?.compression).toMatchObject({ error: "ffmpeg exited code=1" })
+        })
+
+        it("Should give a late joiner the last progress stored on the job", async () => {
+            mockCompressorRepository.findOwnedById.mockResolvedValue(makeRow({ status: "PROCESSING" }))
+            mockQueue.getJob.mockResolvedValue({ progress: 55 })
+
+            const { collected } = await collect()
+
+            expect(collected).toEqual([{ status: "PROCESSING", progress: 55, compression: null }])
+            expect(mockQueue.getJob).toHaveBeenCalledWith("comp-1")
+        })
+
+        it("Should still emit the snapshot when reading the job from Redis fails", async () => {
+            mockCompressorRepository.findOwnedById.mockResolvedValue(makeRow({ status: "PROCESSING" }))
+            mockQueue.getJob.mockRejectedValue(new Error("redis down"))
+
+            const { collected } = await collect()
+
+            expect(collected).toEqual([{ status: "PROCESSING", progress: null, compression: null }])
         })
     })
 
