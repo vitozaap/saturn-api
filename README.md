@@ -2,7 +2,6 @@
 
 > Control plane do **Squish**, um serviço de compressão de vídeo com upload direto pra object storage, fila de jobs e realtime status via SSE (Server-Sent-Events).
 
-[![Deploy](https://github.com/vitozaap/saturn-api/actions/workflows/deploy.yml/badge.svg)](https://github.com/vitozaap/saturn-api/actions/workflows/deploy.yml)
 [![CI](https://github.com/vitozaap/saturn-api/actions/workflows/ci.yml/badge.svg)](https://github.com/vitozaap/saturn-api/actions/workflows/ci.yml)
 [![Último commit](https://img.shields.io/github/last-commit/vitozaap/saturn-api)](https://github.com/vitozaap/saturn-api/commits)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
@@ -53,7 +52,7 @@ sequenceDiagram
 - **Upload direto pro storage** Via presigned URL, evitando que o vídeo trafegue pela API. A API só emite a URL e valida depois (`HEAD`).
 - **Status e progresso em tempo real sem polling** usando SSE alimentado pelos eventos da própria fila (`QueueEvents` do BullMQ). O progresso (`job.updateProgress`) vai direto pro cliente sem tocar no banco; `completed`/`failed` fazem uma leitura do banco pra confirmar o resultado final. Ao abrir o stream, o cliente recebe na hora o estado atual (status do banco + último progresso salvo no job).
 - **Idempotência na fila** — `jobId = compressionId` deduplica enqueue; o worker "pega" o job com `UPDATE ... WHERE status IN ('QUEUED','PROCESSING')`, então entregas duplicadas são no-op.
-- **Um Redis só** — o Redis em container na VPS atende a fila e os eventos dela. O banco guarda só as transições de status (histórico); o progresso é efêmero e fica no job.
+- **Um Redis só** — o Redis da fila roda na VPS, junto do worker (que é dono dele). A API, no Railway, conecta pela internet com **TLS nativo** do Redis (porta `6380`, certificado de uma CA própria) e um usuário ACL restrito às chaves do BullMQ. O banco guarda só as transições de status (histórico); o progresso é efêmero e fica no job.
 - **Ciclo de vida:** `PENDING_UPLOAD → QUEUED → PROCESSING → COMPLETED | FAILED`.
 
 ## Tecnologias
@@ -70,7 +69,7 @@ sequenceDiagram
 | Observabilidade | [Sentry](https://sentry.io/) |
 | Testes | [Vitest](https://vitest.dev/) (unit, rodando no CI em ARM) |
 | Lint / format | [Biome](https://biomejs.dev/) |
-| Deploy | Docker multi-stage → [ghcr.io](https://ghcr.io) → VPS ARM via GitHub Actions |
+| Deploy | [Railway](https://railway.com/) (Dockerfile, migrations no pre-deploy) |
 
 ## Endpoints
 
@@ -132,13 +131,15 @@ npm run check       # formatação + correções seguras de lint
 
 ## Deploy
 
-Push na `main` dispara o pipeline (`.github/workflows/deploy.yml`):
+A API roda no **Railway**, conectado ao repositório: push na `main` builda o `Dockerfile` e faz o deploy (config em `railway.json`).
 
-1. Build da imagem (multi-stage, ARM64) e push pro **ghcr.io**.
-2. Migrations do Prisma rodam **apenas** quando `prisma/migrations/**` muda (ou manualmente se precisar).
-3. SSH na VPS → `docker compose pull && up`.
+1. Build da imagem (multi-stage) pelo próprio Railway.
+2. **Pre-deploy:** `npx prisma migrate deploy` roda dentro da imagem antes da versão nova receber tráfego; se falhar, o deploy para. Usa `DATABASE_URL_DIRECT` (conexão direta do Neon) quando definida.
+3. A versão nova sobe; o Railway injeta `PORT`.
 
-Os composes de API, worker e fila são separados e se comunicam pela rede Docker externa `saturn-net`. O storage é o Cloudflare R2: o bucket tem lifecycle rule que expira uploads brutos em 1 dia (permanece somente o resultado comprimido) e CORS liberando o front — os dois configurados no painel da Cloudflare.
+No painel do Railway: **sleep desligado** (derrubaria o `QueueEvents`, os SSE abertos e os crons), **1 réplica** (os crons de limpeza rodariam uma vez por réplica), região perto do Neon e domínio `api.squish.digital`.
+
+O worker e o Redis da fila ficam na VPS, deployados pelo repo do worker. O storage é o Cloudflare R2: o bucket tem lifecycle rule que expira uploads brutos em 1 dia (permanece somente o resultado comprimido) e CORS liberando o front — os dois configurados no painel da Cloudflare.
 
 ## Referências
 
