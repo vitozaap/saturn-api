@@ -1,5 +1,3 @@
-import { Compression } from "../../db/generated/prisma/client"
-
 type GetUploadUrlParams = {
     key: string
     contentType: string
@@ -7,4 +5,9 @@ type GetUploadUrlParams = {
 
 export type { GetUploadUrlParams }
 
-export interface Stale extends Pick<Compression, "sourceKey" | "outputKey" | "id"> {}
+// A job row (compression or conversion) whose objects the cleanup removes.
+export type Stale = {
+    id: string
+    sourceKey: string
+    outputKey: string | null
+}
