@@ -1,10 +1,10 @@
 # CLAUDE.md
 
-Guidance for working in this repository (the **API** of the Squish video compressor — repo name keeps the legacy `saturn` prefix).
+Guidance for working in this repository (the **API** of Squish/Proteu — video compressor and media converter; repo name keeps the legacy `saturn` prefix).
 
 ## What this is
 
-The **NestJS control-plane API** of Squish: authenticates users, issues presigned upload/download URLs, tracks the lifecycle of each compression in Postgres, enqueues jobs to BullMQ, and streams status over SSE.
+The **NestJS control-plane API** of Squish: authenticates users, issues presigned upload/download URLs, tracks the lifecycle of each job — a **compression** or a **conversion** — in Postgres, enqueues it to BullMQ, streams status over SSE, and serves a unified history.
 
 This API runs on **Railway**; the worker and the queue Redis run on an ARM VPS (Oracle Cloud), both owned by the worker repo; object storage is Cloudflare R2; Postgres is Neon. The ffmpeg work runs in a **separate repo** ([`saturn-compression-worker`](https://github.com/vitozaap/saturn-compression-worker)); the two communicate only through shared contracts (queue + its events, database) — never by importing each other's code.
 
@@ -24,19 +24,19 @@ This API runs on **Railway**; the worker and the queue Redis run on an ARM VPS (
 
 A single self-hosted Redis on the VPS, **owned and deployed by the worker repo** (`compose.queue.yml` there). The API reaches it over the internet: **`REDIS_QUEUE_URL=rediss://api:<pass>@<vps-host>:6380`** — native Redis TLS on `6380`, ACL user `api` (keys `~bull:*`, no dangerous commands). The server cert is signed by a **private CA** (worker repo, `scripts/redis-tls.sh`), so the API must trust it via **`REDIS_TLS_CA`** (PEM); `app.module.ts` passes it as `tls.ca` to the BullMQ connection. The worker uses the internal plaintext port `6379` on the Docker network. Locally, `compose.dev.yml` runs a plain Redis (`redis://localhost:6379`, no CA). It serves:
 
-- **BullMQ producer** (`@nestjs/bullmq`) — enqueue on `confirm-upload`.
-- **Queue events** — `compression.listener.ts` (`QueueEventsHost`) keeps one `QueueEvents` connection for the whole API and feeds the SSE streams.
+- **BullMQ producers** (`@nestjs/bullmq`) — enqueue on `confirm-upload`, one queue per job type: `compressions` (job `compress`) and `conversions` (job `convert`). Separate queues so short image conversions never wait behind long video compressions, and the worker can size each one's concurrency.
+- **Queue events** — one `QueueEvents` connection per queue for the whole API (`compression.listener.ts`, `conversion.listener.ts`, both thin subclasses of `jobs/job-events.host.ts`), feeding the SSE streams.
 
 The worker repo calls this instance `WORKER_QUEUE_URL`. There is no pub/sub and no Upstash anymore (both dropped in favour of the queue events).
 
-## SSE stream (`GET /compressor/:id/stream`)
+## SSE streams (`GET /compressor/:id/stream`, `GET /converter/:id/stream`)
 
-Built in `compressor.service.ts` → `streamCompression`, with the pure state logic in `compression.stream.ts`:
+Both are `buildJobStream()` in `src/modules/jobs/job.stream.ts` (reducer, `toPercent`, `isTerminal`), generic over any row with a `JobStatus`; each service only supplies its queue events, row reader and event mapper (`compression.stream.ts`, `conversion.stream.ts`):
 
-- **Live:** queue events for the job (`jobId === compressionId`). `progress` (the worker's `job.updateProgress(n)`, `n` in 0–100) goes straight to the client with no DB read. `completed`/`failed` trigger **one** DB read — the row, not the event, is the source of truth for the outcome (`completed` also fires for a skipped duplicate). On BullMQ 5.80 `failed` only fires when the job fails for good (a retried attempt emits `delayed`), but reading on every `failed` keeps it correct either way.
+- **Live:** queue events for the job (`jobId` === the row id). `progress` (the worker's `job.updateProgress(n)`, `n` in 0–100) goes straight to the client with no DB read. `completed`/`failed` trigger **one** DB read — the row, not the event, is the source of truth for the outcome (`completed` also fires for a skipped duplicate). On BullMQ 5.80 `failed` only fires when the job fails for good (a retried attempt emits `delayed`), but reading on every `failed` keeps it correct either way.
 - **Snapshot on open:** reads the row + the job's last stored progress (`queue.getJob(id).progress`), so a late joiner gets the current state at once.
 - The listener is subscribed **before** the snapshot read (`merge` order), so no event is lost in between; the reducer never lets status go backwards, so a late/stale snapshot is dropped.
-- Event payload: `{ status, progress, compression }` — `progress` only while `PROCESSING`, `compression` (full DTO) only on the final `COMPLETED`/`FAILED` event. The stream closes after it.
+- Event payload: `{ status, progress, compression }` / `{ status, progress, conversion }` — `progress` only while `PROCESSING`, the full DTO only on the final `COMPLETED`/`FAILED` event. The stream closes after it.
 - **Contract with the worker:** call `job.updateProgress(...)` right after claiming the row (that is what flips the client to `PROCESSING`), and write the row **before** the processor returns/throws (so `completed`/`failed` see the final state).
 
 ## Object storage (Cloudflare R2)
@@ -47,7 +47,8 @@ Built in `compressor.service.ts` → `streamCompression`, with the pure state lo
 - `requestChecksumCalculation` / `responseChecksumValidation` are `WHEN_REQUIRED`: otherwise the SDK bakes a CRC32 checksum into presigned PUTs that the browser can't reproduce (403).
 - **Configured in the Cloudflare dashboard, not in code:**
   - **CORS** on the bucket — `AllowedOrigins` = `WEB_URL` (and `http://localhost:3000` on the dev bucket), methods `PUT`/`GET`, header `content-type`, expose `ETag`. Without it every browser upload/download fails even with a valid presigned URL.
-  - **Lifecycle** — expire `uploads/` (`UPLOADS_PATH`) after 1 day; abort incomplete multipart uploads after 1 day (the worker uploads multipart).
+  - **Lifecycle** — expire `uploads/` (`UPLOADS_PATH`) after 1 day; abort incomplete multipart uploads after 1 day (the worker uploads multipart). `compressed/` and `converted/` have no rule: they rely on the weekly cleanup.
+- **Key layout:** sources `uploads/{userId}/{uuid}/{filename}` (built by the API, `S3Service.generateSourceKey`); outputs `compressed/{userId}/{compressionId}` and `converted/{userId}/{conversionId}.{ext}` (built by the worker, which writes them to `outputKey`). The API only ever reads `outputKey` from the row.
 - **Dev uses its own R2 bucket** (e.g. `proteu-compressions-dev`); there is no local MinIO anymore.
 
 ## Application flow
@@ -67,7 +68,24 @@ Built in `compressor.service.ts` → `streamCompression`, with the pure state lo
 
 Both sweeps run weekly on purpose: they were per-minute/daily, which burned CPU and Neon compute hours for almost always empty result sets. The R2 lifecycle rule is what actually keeps storage bounded between sweeps.
 
-Rows are only marked after the S3 delete succeeds, so failed sweeps retry naturally. The R2 bucket also has a lifecycle rule expiring raw uploads after 1 day.
+Rows are only marked after the S3 delete succeeds, so failed sweeps retry naturally. The R2 bucket also has a lifecycle rule expiring raw uploads after 1 day. Both sweeps cover both tables (`JOB_TABLES` in `cleanup.contract.ts`); the Sentry monitor slugs (`expire-uncompressed-rows`, `delete-completed-rows`) predate conversions and are kept on purpose.
+
+## Converter
+
+Same flow as a compression (request → PUT → confirm → queue → worker → SSE → download), **one file per request** (batch/zip is a later iteration), in `src/modules/converter/`.
+
+- **Conversion matrix:** `conversion.formats.ts` is the single source of truth, served publicly at `GET /converter/formats`. Video (MP4, MOV, WEBM, MKV, AVI) → MP4, WEBM, MOV, MKV, GIF, MP3, M4A, WAV; GIF → MP4, WEBM; image (JPG, PNG, WEBP, HEIC, AVIF) → JPG, PNG, WEBP, AVIF. Never to itself; audio is output only.
+- **Source format = file extension** (`jpeg`/`heif` aliases), because browsers send empty/generic MIME for HEIC/MKV. The declared MIME must agree (`video/*` for videos, `image/*` for images and GIF). Unsupported extension, mismatched MIME or a pair outside the matrix → `400` before anything is written. The worker's probe is the real content check.
+- **Download name** is derived, not stored: original basename + target extension (`IMG_4821.HEIC` → `IMG_4821.jpg`), via `outputFilename()`.
+- **Contract with the worker:** queue `conversions`, job `convert`, data `{ conversionId }`, `jobId = conversionId`, 3 attempts with exponential backoff. Same claim/progress/write-before-return rules as compressions; output to `converted/{userId}/{conversionId}.{ext}` (extension of `targetFormat`), then `outputKey`/`outputSize`/`completedAt` or `error`.
+
+## History (`GET /history`)
+
+`src/modules/history/` lists the user's compressions and conversions together, newest first. It reads both tables directly through Prisma and does **not** depend on the compressor/converter modules.
+
+- **Keyset pagination on `id`:** uuidv7 is time-ordered, so `id < cursor ORDER BY id DESC` works in both tables with one cursor. Each table returns `limit + 1` rows; the service merges, cuts at `limit` and the extra row decides `nextCursor`. No raw `UNION`, everything stays typed. Served by the `(userId, id)` indexes.
+- `?cursor=<uuid>&limit=<1..50>` (default 20) → `{ items, nextCursor }`; items carry `kind` (`COMPRESSION | CONVERSION`), the shared fields and the kind-specific ones (`preset`/`ratio` or `sourceFormat`/`targetFormat`, `null` otherwise).
+- `GET /compressor` is **deprecated** in favour of it; remove it once the web app reads `/history`.
 
 ## Endpoints
 
@@ -76,23 +94,36 @@ Rows are only marked after the S3 delete succeeds, so failed sweeps retry natura
 | `POST` | `/compressor` | Create compression, return presigned upload URL |
 | `POST` | `/compressor/confirm-upload` | Validate upload (HEAD), enqueue job |
 | `POST` | `/compressor/download` | Presigned download URL for the output |
-| `GET` | `/compressor` | List the authenticated user's compressions |
+| `GET` | `/compressor` | List the user's compressions (**deprecated**, use `/history`) |
 | `GET` | `/compressor/:id/stream` | SSE status + progress stream |
+| `DELETE` | `/compressor/:id` | Delete a compression (S3 first, then the row) |
+| `GET` | `/converter/formats` | Conversion matrix (public) |
+| `POST` | `/converter` | Create conversion, return presigned upload URL |
+| `POST` | `/converter/confirm-upload` | Validate upload (HEAD), enqueue job |
+| `POST` | `/converter/download` | Presigned download URL, named with the target extension |
+| `GET` | `/converter/:id/stream` | SSE status + progress stream |
+| `DELETE` | `/converter/:id` | Delete a conversion (S3 first, then the row) |
+| `GET` | `/history` | Compressions + conversions, newest first, cursor-paginated |
 | `*` | `/api/auth/*` | better-auth routes |
 
 ## Data model
 
-A single `Compression` model owns the full lifecycle (source → job → output) — intentionally no separate `Video`/`Compressed` tables. See `prisma/schema.prisma`. Conventions:
+One model per job type owns its full lifecycle (source → job → output): `Compression` and `Conversion` — intentionally no separate `Video`/`Compressed` tables. See `prisma/schema.prisma`. Conventions:
 
 - `id` is `uuidv7()`. It is **not** embedded in the S3 key; `sourceKey` (unique) is the object↔row link.
 - File sizes are `BigInt` (videos exceed `Int` / ~2GB).
 - Compression ratio is **derived** (`outputSize / sourceSize`), never stored.
 - `preset` (`HIGH | MID | LOW`) is chosen at request time and executed by the worker. The API owns the schema and migrations; the worker only reads/updates rows.
+- Both tables share the **`JobStatus`** enum, mapped (`@@map`) to the original Postgres type name `CompressionStatus` — the rename needed no migration, and the DB type keeps that name.
+- `Conversion` stores `sourceFormat`/`targetFormat` (`MediaFormat` enum); the media kind (video/image) is derived from the format, never stored. `outputKey` stays `null` until the worker finishes — the cleanup relies on `outputKey ?? sourceKey`.
 
 ## Project structure
 
 - `src/modules/compressor/` — controller, service, repository, DTOs, BullMQ producer (`compression.producer.ts`, `compressor.queue.ts`), queue events listener (`compression.listener.ts`), SSE state (`compression.stream.ts`)
-- `src/modules/cleanup/` — cron sweeps (expired uploads/outputs)
+- `src/modules/jobs/` — code shared by every queued job: `job.stream.ts` (SSE reducer + `buildJobStream`), `job-events.host.ts` (queue events base listener)
+- `src/modules/converter/` — same layout as the compressor, plus `conversion.formats.ts` (conversion matrix)
+- `src/modules/history/` — unified, paginated history over both tables
+- `src/modules/cleanup/` — cron sweeps (expired uploads/outputs, both tables)
 - `src/modules/cloud/s3.service.ts` — S3 client + presigned URLs (R2)
 - `src/db/` — Prisma service, generated client
 - `src/config/` — zod env (`env.ts`), better-auth config
