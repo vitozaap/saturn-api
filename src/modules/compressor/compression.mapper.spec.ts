@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { isTerminal, toCompressionResponse } from "./compression.mapper"
+import { toCompressionResponse } from "./compression.mapper"
 import { Compression } from "../../db/generated/prisma/client"
 
 function makeRow(overrides: Partial<Compression> = {}): Compression {
@@ -45,15 +45,5 @@ describe("toCompressionResponse", () => {
         const res = toCompressionResponse(makeRow({ outputKey: "compressed/u1/x" })) as Record<string, unknown>
         expect(res.sourceKey).toBeUndefined()
         expect(res.outputKey).toBeUndefined()
-    })
-})
-
-describe("isTerminal", () => {
-    it("Should set true only for COMPLETED and FAILED", () => {
-        expect(isTerminal("COMPLETED")).toBe(true)
-        expect(isTerminal("FAILED")).toBe(true)
-        expect(isTerminal("PROCESSING")).toBe(false)
-        expect(isTerminal("QUEUED")).toBe(false)
-        expect(isTerminal("PENDING_UPLOAD")).toBe(false)
     })
 })

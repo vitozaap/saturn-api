@@ -46,7 +46,7 @@ model Compression {
   userId      String
   user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   filename    String
-  status      CompressionStatus @default(PENDING_UPLOAD)
+  status      JobStatus         @default(PENDING_UPLOAD)
   contentType String
   sourceKey   String            @unique
   sourceSize  BigInt?
@@ -63,13 +63,17 @@ model Compression {
   @@map("compression")
 }
 
-enum CompressionStatus {
+// Shared by every queued job (compressions, conversions). Mapped to the
+// original Postgres type name, so the rename needs no migration.
+enum JobStatus {
   PENDING_UPLOAD
   QUEUED
   PROCESSING
   COMPLETED
   FAILED
   EXPIRED
+
+  @@map("CompressionStatus")
 }
 
 enum Preset {

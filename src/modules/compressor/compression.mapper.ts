@@ -1,5 +1,5 @@
 import { ApiProperty } from "@nestjs/swagger"
-import { Compression, CompressionStatus } from "../../db/generated/prisma/client"
+import { Compression, JobStatus } from "../../db/generated/prisma/client"
 
 export class CompressionResponseDto {
     @ApiProperty({ format: "uuid", description: "uuidv7 identifier.", example: "018f8a1e-7b2c-7000-8000-1c2d3e4f5a6b" })
@@ -8,8 +8,8 @@ export class CompressionResponseDto {
     @ApiProperty({ example: "vacation.mp4" })
     filename: string
 
-    @ApiProperty({ enum: CompressionStatus, example: CompressionStatus.PROCESSING })
-    status: CompressionStatus
+    @ApiProperty({ enum: JobStatus, example: JobStatus.PROCESSING })
+    status: JobStatus
 
     @ApiProperty({ example: "video/mp4" })
     contentType: string
@@ -49,12 +49,6 @@ export class CompressionResponseDto {
 
     @ApiProperty({ format: "date-time", nullable: true })
     completedAt: Date | null
-}
-
-// States after which a compression no longer changes — the SSE stream closes
-// once one of these is reached.
-export function isTerminal(status: CompressionStatus): boolean {
-    return status === CompressionStatus.COMPLETED || status === CompressionStatus.FAILED
 }
 
 export function toCompressionResponse(row: Compression): CompressionResponseDto {

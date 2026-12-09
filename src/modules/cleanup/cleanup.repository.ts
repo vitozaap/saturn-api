@@ -1,17 +1,13 @@
 import { Injectable } from "@nestjs/common"
 import { CleanupContract, ExpirableDateField } from "./cleanup.contract"
 import { PrismaService } from "../../db/prisma.service"
-import { CompressionStatus } from "../../db/generated/prisma/enums"
+import { JobStatus } from "../../db/generated/prisma/enums"
 import { Stale } from "../cloud/types"
 
 @Injectable()
 export class CleanupRepository implements CleanupContract {
     constructor(private readonly prisma: PrismaService) {}
-    async findExpirableBefore(
-        cutoff: Date,
-        statuses: CompressionStatus[],
-        dateField: ExpirableDateField,
-    ): Promise<Stale[]> {
+    async findExpirableBefore(cutoff: Date, statuses: JobStatus[], dateField: ExpirableDateField): Promise<Stale[]> {
         const stale = await this.prisma.compression.findMany({
             where: {
                 status: { in: statuses },

@@ -9,7 +9,8 @@ import { getQueueToken } from "@nestjs/bullmq"
 import { Compression } from "../../db/generated/prisma/client"
 import { RequestCompressionDto } from "./dto/request-compression.dto"
 import { CompressionProducer } from "./compression.producer"
-import { CompressionEventsListener, CompressionQueueEvent } from "./compression.listener"
+import { CompressionEventsListener } from "./compression.listener"
+import type { JobQueueEvent } from "../jobs/job-events.host"
 import { COMPRESSIONS_QUEUE } from "./compressor.queue"
 
 function makeRow(overrides: Partial<Compression> = {}): Compression {
@@ -52,7 +53,7 @@ describe("CompressorService", () => {
         findOutputKeyById: vi.fn(),
     } satisfies CompressorContract
     // Queue events for the job under test; tests push into it.
-    let queueEvents: Subject<CompressionQueueEvent>
+    let queueEvents: Subject<JobQueueEvent>
     const mockEvents = {
         forJob: vi.fn(() => queueEvents.asObservable()),
     }
@@ -65,7 +66,7 @@ describe("CompressorService", () => {
 
     beforeEach(async () => {
         vi.clearAllMocks()
-        queueEvents = new Subject<CompressionQueueEvent>()
+        queueEvents = new Subject<JobQueueEvent>()
         mockQueue.getJob.mockResolvedValue(undefined)
         const moduleRef = await Test.createTestingModule({
             providers: [
