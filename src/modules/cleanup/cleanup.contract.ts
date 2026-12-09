@@ -1,5 +1,5 @@
-import { JobStatus } from "../../db/generated/prisma/enums"
-import { Stale } from "../cloud/types"
+import type { JobStatus } from "../../db/generated/prisma/enums"
+import type { Stale } from "../cloud/types"
 
 export type ExpirableDateField = "createdAt" | "completedAt"
 
