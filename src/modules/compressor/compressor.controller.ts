@@ -54,7 +54,9 @@ export class CompressorController {
     @Get()
     @ApiOperation({
         summary: "List compressions",
-        description: "Returns every compression owned by the authenticated user.",
+        description:
+            "Returns every compression owned by the authenticated user. Deprecated: use GET /history, which also lists conversions and is paginated.",
+        deprecated: true,
     })
     @ApiOkResponse({ type: [CompressionResponseDto] })
     async list(@Session() session: UserSession) {

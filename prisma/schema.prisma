@@ -60,6 +60,8 @@ model Compression {
   completedAt DateTime?
 
   @@index([userId, status])
+  // GET /history: keyset pagination by id within a user.
+  @@index([userId, id])
   @@index([status])
   @@map("compression")
 }
@@ -84,6 +86,8 @@ model Conversion {
   completedAt  DateTime?
 
   @@index([userId, status])
+  // GET /history: keyset pagination by id within a user.
+  @@index([userId, id])
   @@index([status])
   @@map("conversion")
 }
