@@ -12,6 +12,7 @@ import { APP_FILTER } from "@nestjs/core"
 import { BullModule } from "@nestjs/bullmq"
 import { ScheduleModule } from "@nestjs/schedule"
 import { CleanupModule } from "./modules/cleanup/cleanup.module"
+import { ConverterModule } from "./modules/converter/converter.module"
 @Module({
     imports: [
         SentryModule.forRoot(),
@@ -38,6 +39,7 @@ import { CleanupModule } from "./modules/cleanup/cleanup.module"
             },
         }),
         CompressorModule,
+        ConverterModule,
         CleanupModule,
         PrismaModule,
         AuthModule.forRootAsync({
