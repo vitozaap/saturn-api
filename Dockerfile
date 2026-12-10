@@ -30,9 +30,9 @@ COPY package.json ./
 # Copy generated Prisma client from builder (app uses it at runtime via driver adapter)
 COPY --from=builder /build/src/db/generated ./src/db/generated
 
-# Schema, migrations and config for `prisma migrate deploy`, which Railway runs
-# in this image as the pre-deploy command (railway.json). The prisma CLI is a
-# regular dependency for that reason, so `npm prune --omit=dev` keeps it.
+# Schema, migrations and config for `prisma migrate deploy`, which runs when
+# the container starts (CMD below). The prisma CLI is a regular dependency for
+# that reason, so `npm prune --omit=dev` keeps it.
 COPY --from=builder /build/prisma.config.ts ./
 COPY --from=builder /build/prisma ./prisma
 
@@ -40,4 +40,9 @@ COPY --from=builder /build/prisma ./prisma
 COPY --from=builder /build/dist ./dist
 
 USER node
-CMD ["node", "dist/main.js"]
+# Apply pending migrations, then start the API. Railway's pre-deploy command
+# was not running them (the converter's tables never reached production).
+# `migrate deploy` is idempotent and takes a Postgres advisory lock, so
+# replicas starting together are safe; if it fails, the container exits
+# instead of serving a schema the code does not match.
+CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && exec node dist/main.js"]

@@ -128,7 +128,7 @@ One model per job type owns its full lifecycle (source → job → output): `Com
 - `src/db/` — Prisma service, generated client
 - `src/config/` — zod env (`env.ts`), better-auth config
 - `compose.dev.yml` — local infra only (Postgres + plain Redis). Production has no compose here: the API runs on Railway.
-- `railway.json` — Railway config as code (Dockerfile build, `prisma migrate deploy` as pre-deploy command).
+- `railway.json` — Railway config as code (Dockerfile build, restart policy). Migrations run in the image's `CMD`, not as a pre-deploy command.
 
 ## Common commands
 
@@ -157,7 +157,7 @@ Organize-imports is off. The Biome editor extension only finds `biome.jsonc` at 
 
 **Railway**, connected to the GitHub repo: a push to `main` builds the `Dockerfile` and deploys (`railway.json`). There is no deploy workflow in this repo anymore (CI in `.github/workflows/ci.yml` still runs Biome + tests on PRs to `main`).
 
-- **Migrations:** `npx prisma migrate deploy` runs as Railway's **pre-deploy command**, inside the built image, before the new version takes traffic; a failure stops the deploy. That is why `prisma` is a regular dependency (kept by `npm prune --omit=dev`) and the image ships `prisma.config.ts` + `prisma/`. It connects with `DATABASE_URL_DIRECT` (Neon direct, non-pooled) when set, else `DATABASE_URL`. Every deploy runs it; it's a no-op when nothing is pending.
+- **Migrations:** `prisma migrate deploy` runs when the **container starts** (the Dockerfile's `CMD`), before the API listens; if it fails, the container exits instead of serving a schema the code doesn't match. (It used to be Railway's pre-deploy command, which wasn't running: the converter's tables never reached production.) `migrate deploy` takes a Postgres advisory lock, so replicas starting together are safe. That is why `prisma` is a regular dependency (kept by `npm prune --omit=dev`) and the image ships `prisma.config.ts` + `prisma/`. It connects with `DATABASE_URL_DIRECT` (Neon direct, non-pooled) when set, else `DATABASE_URL`. Every deploy runs it; it's a no-op when nothing is pending.
 - **Dashboard settings** (not in `railway.json`): app **sleeping off** (it would kill the `QueueEvents` connection, open SSE streams and the cleanup crons), **1 replica** (the crons would run once per replica), region close to Neon, custom domain `api.squish.digital`.
 - **Env vars:** everything in `env.schema.ts`, notably `REDIS_QUEUE_URL` (`rediss://...:6380`), `REDIS_TLS_CA`, `DATABASE_URL_DIRECT`. `PORT` is injected by Railway; `main.ts` reads it.
 - SSE goes through Railway's proxy; if it ever cuts a long stream, `EventSource` reconnects and the snapshot on open restores the state.

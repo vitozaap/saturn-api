@@ -5,7 +5,6 @@
     "dockerfilePath": "Dockerfile"
   },
   "deploy": {
-    "preDeployCommand": "npx prisma migrate deploy",
     "restartPolicyType": "ALWAYS"
   }
 }
