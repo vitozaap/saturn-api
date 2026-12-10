@@ -69,7 +69,7 @@ sequenceDiagram
 | Observabilidade | [Sentry](https://sentry.io/) |
 | Testes | [Vitest](https://vitest.dev/) (unit, rodando no CI em ARM) |
 | Lint / format | [Biome](https://biomejs.dev/) |
-| Deploy | [Railway](https://railway.com/) (Dockerfile, migrations no pre-deploy) |
+| Deploy | [Railway](https://railway.com/) (Dockerfile, migrations na subida do container) |
 
 ## Endpoints
 
