@@ -164,6 +164,7 @@ Organize-imports is off. The Biome editor extension only finds `biome.jsonc` at 
 
 ## GitHub / Git workflow
 
-- Issues and PRs managed on GitHub via the `gh` CLI. PRs open against `develop`; reviewed before merge.
-- Development branches always branch off `develop` — never off `main`.
+- Issues and PRs managed on GitHub via the `gh` CLI; PRs are reviewed before merge.
+- Branch off `main`: `git fetch && git switch -c <type>/<short-name> origin/main` (`feat`, `fix`, `refactor`, `chore`, `docs`…). There is no `develop` branch.
+- When the work is finished, open **one** PR straight to `main`. Merging it is the release: `main` is what deploys (Railway).
 - Branch names, commits, and PR titles/descriptions in English, following [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `refactor:`, `chore:`).
