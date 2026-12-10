@@ -1,41 +1,36 @@
 import { Injectable } from "@nestjs/common"
-import { CleanupContract, ExpirableDateField } from "./cleanup.contract"
+import { CleanupContract, ExpirableDateField, type JobTable } from "./cleanup.contract"
 import { PrismaService } from "../../db/prisma.service"
-import { CompressionStatus } from "../../db/generated/prisma/enums"
+import { JobStatus } from "../../db/generated/prisma/enums"
 import { Stale } from "../cloud/types"
 
 @Injectable()
 export class CleanupRepository implements CleanupContract {
     constructor(private readonly prisma: PrismaService) {}
+
     async findExpirableBefore(
+        table: JobTable,
         cutoff: Date,
-        statuses: CompressionStatus[],
+        statuses: JobStatus[],
         dateField: ExpirableDateField,
     ): Promise<Stale[]> {
-        const stale = await this.prisma.compression.findMany({
+        const args = {
             where: {
                 status: { in: statuses },
                 // COMPLETED expires by completedAt (age since finish); the others by createdAt (age since upload attempt)
                 [dateField]: { lt: cutoff },
             },
-            select: {
-                id: true,
-                sourceKey: true,
-                outputKey: true,
-            },
-        })
-        return stale
+            select: { id: true, sourceKey: true, outputKey: true },
+        }
+        return table === "compression"
+            ? await this.prisma.compression.findMany(args)
+            : await this.prisma.conversion.findMany(args)
     }
 
-    async setExpiredRows(rowIds: string[]): Promise<void> {
+    async setExpiredRows(table: JobTable, rowIds: string[]): Promise<void> {
         if (rowIds.length === 0) return
-        await this.prisma.compression.updateMany({
-            data: {
-                status: "EXPIRED",
-            },
-            where: {
-                id: { in: rowIds },
-            },
-        })
+        const args = { data: { status: JobStatus.EXPIRED }, where: { id: { in: rowIds } } }
+        if (table === "compression") await this.prisma.compression.updateMany(args)
+        else await this.prisma.conversion.updateMany(args)
     }
 }
