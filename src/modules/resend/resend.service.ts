@@ -3,7 +3,7 @@ import { ConfigService } from "@nestjs/config"
 import { Resend } from "resend"
 import { Env } from "../../config/env"
 
-const FROM = "Squish <support@squish.digital>"
+const FROM = "Proteu <menezes.victorsantos@outlook.com>"
 
 @Injectable()
 export class ResendService {
