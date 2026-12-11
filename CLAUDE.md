@@ -18,7 +18,7 @@ This API runs on **Railway**; the worker and the queue Redis run on an ARM VPS (
 - **Realtime:** SSE (RxJS `Observable`) fed by BullMQ `QueueEvents`
 - **Scheduling:** `@nestjs/schedule` crons (cleanup)
 - **Validation:** zod (env), class-validator (DTOs)
-- **Observability:** Sentry. **Docs:** Swagger + Scalar at `/reference`. **Tests:** Vitest. **Lint/format:** Biome.
+- **Observability:** NestJS Observe (production only, see below). **Docs:** Swagger + Scalar at `/reference`. **Tests:** Vitest. **Lint/format:** Biome.
 
 ## Redis
 
@@ -68,7 +68,7 @@ Both are `buildJobStream()` in `src/modules/jobs/job.stream.ts` (reducer, `toPer
 
 Both sweeps run weekly on purpose: they were per-minute/daily, which burned CPU and Neon compute hours for almost always empty result sets. The R2 lifecycle rule is what actually keeps storage bounded between sweeps.
 
-Rows are only marked after the S3 delete succeeds, so failed sweeps retry naturally. The R2 bucket also has a lifecycle rule expiring raw uploads after 1 day. Both sweeps cover both tables (`JOB_TABLES` in `cleanup.contract.ts`); the Sentry monitor slugs (`expire-uncompressed-rows`, `delete-completed-rows`) predate conversions and are kept on purpose.
+Rows are only marked after the S3 delete succeeds, so failed sweeps retry naturally. The R2 bucket also has a lifecycle rule expiring raw uploads after 1 day. Both sweeps cover both tables (`JOB_TABLES` in `cleanup.contract.ts`).
 
 ## Converter
 
@@ -132,7 +132,7 @@ One model per job type owns its full lifecycle (source → job → output): `Com
 
 ## Local environment
 
-`cp .env.example .env.local` runs as is — no cloud services. **The API (and Prisma) load `.env.local` only, never `.env`** (`src/config/dotenv.ts`), so a stray file with production values can't leak into a local run; in production everything comes from Railway's environment. Outside production `SENTRY_DSN` and `RESEND_API_KEY` are optional (`env.schema.ts` requires them only when `NODE_ENV=production`): Sentry stays off and OTP codes are logged instead of emailed (`ResendService.sendOtp`).
+`cp .env.example .env.local` runs as is — no cloud services. **The API (and Prisma) load `.env.local` only, never `.env`** (`src/config/dotenv.ts`), so a stray file with production values can't leak into a local run; in production everything comes from Railway's environment. Outside production `RESEND_API_KEY` and the `OBSERVE_*` key pair are optional (`env.schema.ts` requires them only when `NODE_ENV=production`): Observe stays off and OTP codes are logged instead of emailed (`ResendService.sendOtp`).
 
 ## Common commands
 
@@ -173,3 +173,12 @@ Organize-imports is off. The Biome editor extension only finds `biome.jsonc` at 
 - Branch off `main`: `git fetch && git switch -c <type>/<short-name> origin/main` (`feat`, `fix`, `refactor`, `chore`, `docs`…). There is no `develop` branch.
 - When the work is finished, open **one** PR straight to `main`. Merging it is the release: `main` is what deploys (Railway).
 - Branch names, commits, and PR titles/descriptions in English, following [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `refactor:`, `chore:`).
+
+## Production data: NestJS Observe
+
+This app reports its traces, errors, logs and metrics to [NestJS Observe](https://observe.nestjs.com) through `ObserveModule` (`src/observe.ts`, imported first in `src/app.module.ts`; `ObserveInstrument` goes into `NestFactory.create`). It reports **only in production** (`enabled: NODE_ENV === "production"`), with the key pair from `OBSERVE_APP_KEY` / `OBSERVE_APP_SECRET` in Railway (required there by `env.schema.ts`). Don't run `npx @nestjs/observe link` again: it writes the keys into `.env` and adds `--env-file .env` to the start scripts, which loads production values into local runs.
+
+When a task depends on how the app behaves in production - an error users hit, a slow endpoint, a failing job, whether a release made things worse - work from that data, not from the code alone:
+
+- The Observe MCP server answers those questions directly: errors with their traces and logs, slow operations, jobs, and what a release changed (`find_regressions`, `diff_release`). It is included on the Pro plan and above. In Claude Code: `claude mcp add observe --transport http https://observe-api.nestjs.com/mcp`, and the client opens a browser to approve. Other clients: https://www.observe.nestjs.com/documentation/mcp
+- Without it, the user can open the request or error in the Observe dashboard and click **Copy agent prompt**, which hands over that page's trace, stack and logs as text.

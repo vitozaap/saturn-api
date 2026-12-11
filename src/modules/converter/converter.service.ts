@@ -2,7 +2,6 @@ import { BadRequestException, ConflictException, Injectable, MessageEvent, NotFo
 import { InjectQueue } from "@nestjs/bullmq"
 import type { Queue } from "bullmq"
 import type { Observable } from "rxjs"
-import * as Sentry from "@sentry/nestjs"
 import { S3Service } from "../cloud/s3.service"
 import { buildJobStream } from "../jobs/job.stream"
 import { ConverterContract } from "./converter.contract"
@@ -58,12 +57,10 @@ export class ConverterService {
     async confirmUpload(userId: string, dto: ConversionIdDto) {
         const key = await this.repository.findSourceKeyById(userId, dto.conversionId)
         if (!key?.sourceKey) {
-            Sentry.captureMessage("User confirmed an unknown conversion")
             throw new NotFoundException()
         }
         const contentLength = await this.s3.getObjectSourceSize(key.sourceKey)
         if (!contentLength) {
-            Sentry.captureMessage("User confirmed a conversion whose upload is missing or empty")
             throw new NotFoundException()
         }
         // PENDING_UPLOAD → QUEUED, Conflict if it already left PENDING_UPLOAD.

@@ -1,9 +1,9 @@
-import "./lib/instrument"
 import "reflect-metadata"
 import "./config/dotenv"
 
 import { NestFactory } from "@nestjs/core"
 import { AppModule } from "./app.module"
+import { ObserveInstrument } from "./observe"
 import { Logger, ValidationPipe } from "@nestjs/common"
 import { env } from "./config/env"
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger"
@@ -12,7 +12,11 @@ import { apiReference } from "@scalar/nestjs-api-reference"
 async function bootstrap() {
     const app = await NestFactory.create(AppModule, {
         bodyParser: false,
+        instrument: ObserveInstrument,
     })
+    // Runs the shutdown hooks on SIGTERM (Railway deploys), so Observe flushes
+    // the telemetry it still holds instead of dropping it.
+    app.enableShutdownHooks()
     const logger = new Logger(AppModule.name)
     const rawPort = (process.env.PORT ?? "").trim()
     app.useGlobalPipes(new ValidationPipe())

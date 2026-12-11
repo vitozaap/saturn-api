@@ -7,16 +7,22 @@ import { AuthConfigModule } from "./config/auth/auth.config.module"
 import type { BetterAuthOptions } from "better-auth"
 import { CompressorModule } from "./modules/compressor/compressor.module"
 import { PrismaModule } from "./db/prisma.module"
-import { SentryGlobalFilter, SentryModule } from "@sentry/nestjs/setup"
-import { APP_FILTER } from "@nestjs/core"
 import { BullModule } from "@nestjs/bullmq"
 import { ScheduleModule } from "@nestjs/schedule"
 import { CleanupModule } from "./modules/cleanup/cleanup.module"
 import { ConverterModule } from "./modules/converter/converter.module"
 import { HistoryModule } from "./modules/history/history.module"
+import { ObserveModule } from "./observe"
+
 @Module({
     imports: [
-        SentryModule.forRoot(),
+        // First, so it shuts down after BullModule and still sends the last
+        // jobs. Reports only in production; the key pair defaults to
+        // OBSERVE_APP_KEY / OBSERVE_APP_SECRET (Railway, see env.schema.ts).
+        ObserveModule.forRoot({
+            enabled: process.env.NODE_ENV === "production",
+            serviceId: "api",
+        }),
         ConfigModule.forRoot({
             isGlobal: true,
             // Production: no file, everything comes from Railway's environment.
@@ -58,11 +64,6 @@ import { HistoryModule } from "./modules/history/history.module"
         }),
     ],
     controllers: [],
-    providers: [
-        {
-            provide: APP_FILTER,
-            useClass: SentryGlobalFilter,
-        },
-    ],
+    providers: [],
 })
 export class AppModule {}

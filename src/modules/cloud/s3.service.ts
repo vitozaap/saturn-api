@@ -9,7 +9,6 @@ import {
 } from "@aws-sdk/client-s3"
 import { ConfigService } from "@nestjs/config"
 import { Env } from "../../config/env"
-import * as Sentry from "@sentry/nestjs"
 import { GetUploadUrlParams, Stale } from "./types"
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner"
 @Injectable()
@@ -86,23 +85,18 @@ export class S3Service extends S3Client {
     }
 
     async getDownloadUrl(key: string, filename: string) {
-        try {
-            const command = new GetObjectCommand({
-                Bucket: this.bucket,
-                Key: key,
-                // Without this the object is served as video/mp4 and the browser
-                // plays it inline instead of downloading. The `download` attribute
-                // on an <a> cannot fix it either: it is ignored cross-origin.
-                // RFC 5987 encoding, since filenames are often accented (pt-BR).
-                ResponseContentDisposition: `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,
-            })
-            return await getSignedUrl(this, command, {
-                expiresIn: this.downloadTtl,
-            })
-        } catch (err) {
-            Sentry.captureMessage(`Failed to generate presigned url: ${err}`)
-            throw err
-        }
+        const command = new GetObjectCommand({
+            Bucket: this.bucket,
+            Key: key,
+            // Without this the object is served as video/mp4 and the browser
+            // plays it inline instead of downloading. The `download` attribute
+            // on an <a> cannot fix it either: it is ignored cross-origin.
+            // RFC 5987 encoding, since filenames are often accented (pt-BR).
+            ResponseContentDisposition: `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,
+        })
+        return await getSignedUrl(this, command, {
+            expiresIn: this.downloadTtl,
+        })
     }
 
     async deleteMany(stales: Stale[]): Promise<string[]> {
@@ -126,29 +120,14 @@ export class S3Service extends S3Client {
     // Returns the subset of keys S3 refused to delete.
     private async sendDelete(keys: string[]): Promise<Set<string | undefined>> {
         if (keys.length === 0) return new Set()
-        try {
-            const command = new DeleteObjectsCommand({
-                Bucket: this.bucket,
-                Delete: {
-                    Objects: keys.map((Key): ObjectIdentifier => ({ Key })),
-                },
-            })
-            const payload = await this.send(command)
-            // Creates a new Set with only the failed keys. Running through payload.Errors and mapping to get only the keys
-            const failedKeys = new Set((payload.Errors ?? []).map((err) => err.Key))
-            if (failedKeys.size >= 1) {
-                Sentry.captureMessage(`Failed to delete some objects`, {
-                    level: "warning",
-                    extra: {
-                        failedObjects: payload.Errors,
-                        totalAttempted: keys.length,
-                    },
-                })
-            }
-            return failedKeys
-        } catch (err) {
-            Sentry.captureException(err)
-            throw err
-        }
+        const command = new DeleteObjectsCommand({
+            Bucket: this.bucket,
+            Delete: {
+                Objects: keys.map((Key): ObjectIdentifier => ({ Key })),
+            },
+        })
+        const payload = await this.send(command)
+        // Creates a new Set with only the failed keys. Running through payload.Errors and mapping to get only the keys
+        return new Set((payload.Errors ?? []).map((err) => err.Key))
     }
 }
