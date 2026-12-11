@@ -3,7 +3,7 @@ import { ConfigService } from "@nestjs/config"
 import { Resend } from "resend"
 import { Env } from "../../config/env"
 
-const FROM = "Proteu <menezes.victorsantos@outlook.com>"
+const FROM = "Proteu <no-reply@mail.proteu.pro>"
 
 @Injectable()
 export class ResendService {
