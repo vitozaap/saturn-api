@@ -1,6 +1,6 @@
 import "./lib/instrument"
 import "reflect-metadata"
-import "dotenv/config"
+import "./config/dotenv"
 
 import { NestFactory } from "@nestjs/core"
 import { AppModule } from "./app.module"

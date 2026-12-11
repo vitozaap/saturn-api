@@ -36,33 +36,10 @@ export const AuthConfigService = {
                 emailOTP({
                     overrideDefaultEmailVerification: true,
                     async sendVerificationOTP({ email, otp, type }) {
-                        const from = "Squish <support@squish.digital>"
                         switch (type) {
                             case "email-verification":
-                                await resend.emails.send({
-                                    from: from,
-                                    to: email,
-                                    subject: "SQUISH - Código de Uso Único",
-                                    template: {
-                                        id: "otp-code",
-                                        variables: {
-                                            code: otp,
-                                        },
-                                    },
-                                })
-                                break
                             case "forget-password":
-                                await resend.emails.send({
-                                    from: from,
-                                    to: email,
-                                    subject: "SQUISH - Código de Uso Único",
-                                    template: {
-                                        id: "otp-code",
-                                        variables: {
-                                            code: otp,
-                                        },
-                                    },
-                                })
+                                await resend.sendOtp(email, otp)
                                 break
                             case "change-email":
                                 // TODO: "change email" email

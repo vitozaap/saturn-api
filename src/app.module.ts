@@ -19,6 +19,12 @@ import { HistoryModule } from "./modules/history/history.module"
         SentryModule.forRoot(),
         ConfigModule.forRoot({
             isGlobal: true,
+            // Production: no file, everything comes from Railway's environment.
+            // Elsewhere: .env.local only (the same file src/config/dotenv.ts
+            // loads), never the default .env — a stray .env with production
+            // values (e.g. REDIS_TLS_CA) would otherwise leak into local runs.
+            ignoreEnvFile: process.env.NODE_ENV === "production",
+            envFilePath: ".env.local",
             validate: validate,
         }),
         ScheduleModule.forRoot(),
