@@ -8,6 +8,8 @@ import { Logger, ValidationPipe } from "@nestjs/common"
 import { env } from "./config/env"
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger"
 import { apiReference } from "@scalar/nestjs-api-reference"
+import { join } from "node:path"
+import type { Response } from "express"
 
 async function bootstrap() {
     const app = await NestFactory.create(AppModule, {
@@ -32,6 +34,11 @@ async function bootstrap() {
         .setVersion("0.1")
         .build()
     const document = SwaggerModule.createDocument(app, config)
+    // Same icon as the web app (frontend app/favicon.ico), copied to dist/assets
+    // by nest-cli.json. Browsers ask for it on /reference and any other page.
+    app.use("/favicon.ico", (_req: unknown, res: Response) =>
+        res.sendFile(join(__dirname, "assets", "favicon.ico"), { maxAge: "7d" }),
+    )
     app.use(
         "/reference",
         apiReference({
