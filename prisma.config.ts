@@ -1,5 +1,10 @@
-import "dotenv/config"
+import { config } from "dotenv"
 import { defineConfig } from "prisma/config"
+
+// Same as src/config/dotenv.ts (inlined: the production image ships this file
+// without src/). Local runs read .env.local; production uses the environment.
+config({ path: ".env.local", quiet: true })
+
 export default defineConfig({
     schema: "prisma/schema.prisma",
     migrations: {

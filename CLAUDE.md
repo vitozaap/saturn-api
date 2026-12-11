@@ -46,10 +46,10 @@ Both are `buildJobStream()` in `src/modules/jobs/job.stream.ts` (reducer, `toPer
 - **Presigned URLs only work on the S3 API domain**, never on a custom domain — don't put the bucket behind `storage.squish.digital` again.
 - `requestChecksumCalculation` / `responseChecksumValidation` are `WHEN_REQUIRED`: otherwise the SDK bakes a CRC32 checksum into presigned PUTs that the browser can't reproduce (403).
 - **Configured in the Cloudflare dashboard, not in code:**
-  - **CORS** on the bucket — `AllowedOrigins` = `WEB_URL` (and `http://localhost:3000` on the dev bucket), methods `PUT`/`GET`, header `content-type`, expose `ETag`. Without it every browser upload/download fails even with a valid presigned URL.
+  - **CORS** on the bucket — `AllowedOrigins` = `WEB_URL` methods `PUT`/`GET`, header `content-type`, expose `ETag`. Without it every browser upload/download fails even with a valid presigned URL.
   - **Lifecycle** — expire `uploads/` (`UPLOADS_PATH`) after 1 day; abort incomplete multipart uploads after 1 day (the worker uploads multipart). `compressed/` and `converted/` have no rule: they rely on the weekly cleanup.
 - **Key layout:** sources `uploads/{userId}/{uuid}/{filename}` (built by the API, `S3Service.generateSourceKey`); outputs `compressed/{userId}/{compressionId}` and `converted/{userId}/{conversionId}.{ext}` (built by the worker, which writes them to `outputKey`). The API only ever reads `outputKey` from the row.
-- **Dev uses its own R2 bucket** (e.g. `proteu-compressions-dev`); there is no local MinIO anymore.
+- **Dev doesn't touch R2:** `compose.dev.yml` runs **SeaweedFS** (`weed mini`, S3 on `http://localhost:8333`), which creates `BUCKET` and the key pair from `.env.local` on start and allows any CORS origin. The API runs on the host so presigned URLs are signed for `localhost:8333`, reachable by the browser.
 
 ## Application flow
 
@@ -127,12 +127,17 @@ One model per job type owns its full lifecycle (source → job → output): `Com
 - `src/modules/cloud/s3.service.ts` — S3 client + presigned URLs (R2)
 - `src/db/` — Prisma service, generated client
 - `src/config/` — zod env (`env.ts`), better-auth config
-- `compose.dev.yml` — local infra only (Postgres + plain Redis). Production has no compose here: the API runs on Railway.
+- `compose.dev.yml` — local infra only (Postgres, plain Redis, SeaweedFS), configured by `.env.local`. Production has no compose here: the API runs on Railway.
 - `railway.json` — Railway config as code (Dockerfile build, restart policy). Migrations run in the image's `CMD`, not as a pre-deploy command.
+
+## Local environment
+
+`cp .env.example .env.local` runs as is — no cloud services. **The API (and Prisma) load `.env.local` only, never `.env`** (`src/config/dotenv.ts`), so a stray file with production values can't leak into a local run; in production everything comes from Railway's environment. Outside production `SENTRY_DSN` and `RESEND_API_KEY` are optional (`env.schema.ts` requires them only when `NODE_ENV=production`): Sentry stays off and OTP codes are logged instead of emailed (`ResendService.sendOtp`).
 
 ## Common commands
 
 ```bash
+npm run dev:infra     # local Postgres + Redis + SeaweedFS (compose.dev.yml, reads .env.local), then migrate deploy
 npm run start:dev     # run API in watch mode
 npm run build         # nest build
 npm run test          # vitest run

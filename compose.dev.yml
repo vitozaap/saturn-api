@@ -1,66 +1,77 @@
+# Local infra for development: Postgres, Redis (queue) and SeaweedFS (S3, in
+# place of R2). Credentials come from .env.local, the same file the API reads:
+#
+#   npm run dev:infra    # up -d --wait with --env-file .env.local, then prisma migrate deploy
+#
+# The API runs on the host (`npm run start:dev`), so everything talks over
+# localhost — including the presigned URLs the browser uses, which are signed
+# for http://localhost:8333.
 services:
   db:
     container_name: db
     image: postgres:18.4-alpine
-    networks: [saturn-net]
-    env_file:
-      - .env.local
+    networks: [proteu-net]
     environment:
-      POSTGRES_DB: ${POSTGRES_DB}
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:?set in .env.local}
+      POSTGRES_USER: ${POSTGRES_USER:?set in .env.local}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env.local}
     ports:
       - "5432:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
-      interval: 10s
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
     volumes:
       - postgres:/var/lib/postgresql
 
-  # No local object storage: dev uses its own Cloudflare R2 bucket (BUCKET in
-  # .env.local, with CORS allowing http://localhost:3000).
-
   # BullMQ queue (API producer + worker consumer) and its events stream, which
-  # feeds the SSE status/progress. AOF so jobs survive a restart.
-  redis-queue:
-    container_name: redis-queue
-    networks: [saturn-net]
+  # feeds the SSE status/progress. AOF so jobs survive a restart. No ACL/TLS:
+  # API and worker both use the default user.
+  queue:
+    container_name: queue
     image: redis:8-alpine
+    networks: [proteu-net]
     command: redis-server --appendonly yes
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
     ports:
       - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
     volumes:
-      - redis-queue:/data
+      - queue:/data
 
-  app:
-    container_name: api
-    networks: [saturn-net]
-    build:
-      context: .
-      dockerfile: Dockerfile.dev
-    # .env.local sets PORT=3001 (web dev server owns 3000)
+  # S3-compatible object storage standing in for R2. The image runs
+  # `weed mini -dir=/data`, which seeds the S3 credentials and creates BUCKET on
+  # start (idempotent). CORS defaults to any origin, so browser PUT/GET work.
+  seaweedfs:
+    container_name: seaweedfs
+    image: chrislusf/seaweedfs:4.57
+    networks: [proteu-net]
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set in .env.local}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set in .env.local}
+      S3_BUCKET: ${BUCKET:?set in .env.local}
     ports:
-      - "3001:3001"
-    env_file:
-      - .env.local
-    restart: always
-    depends_on:
-      db:
-        condition: service_healthy
-      redis-queue:
-        condition: service_healthy
+      - "8333:8333" # S3 API
+      - "8888:8888" # Filer UI (browse the bucket)
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8333/healthz || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    volumes:
+      - seaweedfs:/data
 
 volumes:
   postgres:
-  redis-queue:
+  queue:
+  seaweedfs:
 
+# Created by this file under a fixed name; the worker's compose.dev.yml joins it
+# as external to reach queue, db and seaweedfs.
 networks:
-    saturn-net:
-        external: true
+  proteu-net:
+    name: proteu-net

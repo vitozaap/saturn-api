@@ -100,18 +100,17 @@ Pré-requisitos: Node 24+, Docker.
 # 1. Dependências
 npm ci
 
-# 2. Infra local (Postgres/Redis)
-docker compose -f compose.dev.yml up -d
+# 2. Configura o ambiente (já funciona como está, sem serviços em nuvem)
+cp .env.example .env.local
 
-# 3. Configura o ambiente
-cp .env.example .env   # preencha as variáveis (storage: bucket de dev no R2, com CORS pra localhost)
+# 3. Infra local (Postgres, Redis, SeaweedFS como S3), lê o .env.local e aplica as migrations
+npm run dev:infra
 
-# 4. Prisma
+# 4. Prisma client (db:migrate só quando você mudar o schema.prisma)
 npm run db:generate
-npm run db:migrate
 
 # 5. Sobe em watch mode
-npm run start:dev      # http://localhost:3000 docs em /reference
+npm run start:dev      # http://localhost:3001, docs em /reference; OTP de cadastro sai no log
 ```
 
 Testes:
