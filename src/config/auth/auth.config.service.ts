@@ -6,7 +6,6 @@ import { anonymous, emailOTP, openAPI } from "better-auth/plugins"
 import { prismaAdapter } from "@better-auth/prisma-adapter"
 import type { Env } from "../env"
 import { migrateAnonymousUserData } from "./migrate-anonymous"
-import * as Sentry from "@sentry/nestjs"
 import { ResendService } from "../../modules/resend/resend.service"
 
 export const AuthConfigService = {
@@ -17,20 +16,7 @@ export const AuthConfigService = {
             plugins: [
                 anonymous({
                     onLinkAccount: async ({ anonymousUser, newUser }) => {
-                        try {
-                            await migrateAnonymousUserData(prisma, anonymousUser.user.id, newUser.user.id)
-                        } catch (err) {
-                            Sentry.captureException(err, {
-                                extra: {
-                                    anonymousId: anonymousUser.user.id,
-                                    newUserId: newUser.user.id,
-                                },
-                                tags: {
-                                    feature: "anonymous-account-linking",
-                                },
-                            })
-                            throw err
-                        }
+                        await migrateAnonymousUserData(prisma, anonymousUser.user.id, newUser.user.id)
                     },
                 }),
                 emailOTP({

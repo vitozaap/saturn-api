@@ -66,7 +66,7 @@ sequenceDiagram
 | Object storage | [Cloudflare R2](https://developers.cloudflare.com/r2/) — API S3, AWS SDK v3 + presigned URLs |
 | Tempo real | Server-Sent Events (RxJS `Observable`) + BullMQ `QueueEvents` |
 | Docs de API | Swagger (OpenAPI) + [Scalar](https://scalar.com/) em `/reference` |
-| Observabilidade | [Sentry](https://sentry.io/) |
+| Observabilidade | [NestJS Observe](https://observe.nestjs.com) (só em produção) |
 | Testes | [Vitest](https://vitest.dev/) (unit, rodando no CI em ARM) |
 | Lint / format | [Biome](https://biomejs.dev/) |
 | Deploy | [Railway](https://railway.com/) (Dockerfile, migrations na subida do container) |
