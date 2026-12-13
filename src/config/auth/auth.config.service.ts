@@ -12,7 +12,7 @@ export const AuthConfigService = {
     provide: AUTH_CONFIG,
     inject: [PrismaService, ConfigService, ResendService],
     useFactory: (prisma: PrismaService, config: ConfigService<Env>, resend: ResendService) => {
-        return betterAuth({
+        const auth = betterAuth({
             plugins: [
                 anonymous({
                     onLinkAccount: async ({ anonymousUser, newUser }) => {
@@ -24,6 +24,8 @@ export const AuthConfigService = {
                     async sendVerificationOTP({ email, otp, type }) {
                         switch (type) {
                             case "email-verification":
+                                await resend.sendOtp(email, otp)
+                                break
                             case "forget-password":
                                 await resend.sendOtp(email, otp)
                                 break
@@ -40,9 +42,22 @@ export const AuthConfigService = {
             ],
             trustedOrigins: [config.getOrThrow("WEB_URL")],
             secret: config.getOrThrow("BETTER_AUTH_SECRET"),
+            // The web app sends EMAIL_NOT_VERIFIED sign-ins to /verify, so the
+            // code has to go out here (default is false: nothing was sent).
+            emailVerification: {
+                sendOnSignIn: true,
+            },
             emailAndPassword: {
                 enabled: true,
                 requireEmailVerification: true,
+                // Signing up again with an existing email returns a generic
+                // success (no enumeration) and sends nothing, but the web app
+                // goes to /verify all the same: send a fresh code if the
+                // account still isn't verified.
+                async onExistingUserSignUp({ user }) {
+                    if (user.emailVerified) return
+                    await auth.api.sendVerificationOTP({ body: { email: user.email, type: "email-verification" } })
+                },
             },
 
             advanced: {
@@ -52,5 +67,6 @@ export const AuthConfigService = {
                 provider: "postgresql",
             }),
         })
+        return auth
     },
 }
