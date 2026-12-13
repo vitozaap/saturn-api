@@ -24,11 +24,15 @@ export class ResendService {
             this.logger.log(`[dev] OTP for ${email}: ${otp} (email not sent)`)
             return
         }
-        await this.client.emails.send({
+        // The SDK reports API errors in the result instead of throwing; throw so
+        // better-auth logs it ("Failed to run background task") instead of a
+        // silent "sent".
+        const { error } = await this.client.emails.send({
             from: FROM,
             to: email,
             subject: "Proteu - Código de Uso Único",
             template: { id: "otp-code", variables: { code: otp } },
         })
+        if (error) throw new Error(`Resend failed to send the OTP email: ${error.name}: ${error.message}`)
     }
 }
